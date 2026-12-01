@@ -1,0 +1,54 @@
+import Link from "next/link";
+
+export type EventCardData = {
+  id: string;
+  title: string;
+  image_url: string | null;
+  ticket_price: number | string;
+  vote_price: number | string | null;
+  starts_at: string;
+  voting_ends_at: string | null;
+};
+
+export default function EventCard({ e }: { e: EventCardData }) {
+  const votingOpen =
+    e.vote_price && e.voting_ends_at && new Date(e.voting_ends_at) > new Date();
+
+  return (
+    <article className="overflow-hidden rounded-2xl bg-zinc-900">
+      <div className="h-48 w-full bg-zinc-800">
+        {e.image_url && (
+          <img src={e.image_url} alt={e.title} className="h-full w-full object-cover" />
+        )}
+      </div>
+      <div className="space-y-2 p-4">
+        {votingOpen && (
+          <span className="rounded-full bg-purple-600 px-2 py-1 text-xs">VOTING OPEN</span>
+        )}
+        <h2 className="text-xl font-semibold">
+          <Link href={`/events/${e.id}`}>{e.title}</Link>
+        </h2>
+        <p className="text-sm text-zinc-400">
+          {new Date(e.starts_at).toLocaleDateString("en-KE", { dateStyle: "medium" })}
+          {" · "}KES {Number(e.ticket_price).toLocaleString()}
+        </p>
+        <div className="flex gap-2 pt-2">
+          <Link
+            href={`/events/${e.id}`}
+            className="flex-1 rounded-lg bg-purple-600 py-2 text-center font-medium"
+          >
+            Buy ticket
+          </Link>
+          {e.vote_price && (
+            <Link
+              href={`/events/${e.id}`}
+              className="flex-1 rounded-lg border border-zinc-700 py-2 text-center"
+            >
+              Vote
+            </Link>
+          )}
+        </div>
+      </div>
+    </article>
+  );
+}

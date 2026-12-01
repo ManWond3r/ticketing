@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { supabase } from "@/lib/supabase";
+import CheckoutButton from "@/components/CheckoutButton";
 
 async function EventDetails({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;

@@ -1,6 +1,9 @@
 import { Suspense } from "react";
 import { supabase } from "@/lib/supabase";
 import Link from "next/link";
+import Hero from "@/components/Hero";
+import HowItWorks from "@/components/HowItWorks";
+import HostCta from "@/components/HostCta";
 
 async function EventList() {
   const { data: events, error } = await supabase
@@ -29,7 +32,7 @@ async function EventList() {
               <span className="text-xs rounded-full bg-purple-600 px-2 py-1">VOTING OPEN</span>
             )}
             <h2 className="text-xl font-semibold">
-               <Link href={`/events/${e.id}`}>{e.title}</Link>
+              <Link href={`/events/${e.id}`}>{e.title}</Link>
             </h2>
             <p className="text-sm text-zinc-400">
               {new Date(e.starts_at).toLocaleDateString("en-KE", { dateStyle: "medium" })}
@@ -54,11 +57,16 @@ async function EventList() {
 
 export default function Home() {
   return (
-    <main className="min-h-screen bg-zinc-950 text-white px-6 py-12">
-      <h1 className="text-4xl font-bold mb-8">Upcoming events</h1>
-      <Suspense fallback={<p className="text-zinc-400">Loading events...</p>}>
-        <EventList />
-      </Suspense>
-    </main>
+    <>
+      <Hero />
+      <section id="events" className="mx-auto max-w-6xl px-4 py-12">
+        <h2 className="mb-8 text-3xl font-bold">Upcoming events</h2>
+        <Suspense fallback={<p className="text-zinc-400">Loading events...</p>}>
+          <EventList />
+        </Suspense>
+      </section>
+      <HowItWorks />
+      <HostCta />
+    </>
   );
 }
