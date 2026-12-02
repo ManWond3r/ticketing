@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
-import { normalisePhone } from "@/lib/payments";
+import { normalisePhone } from "@/lib/contestant-rules";
 
 const fail = (error: string, status = 400) => NextResponse.json({ error }, { status });
 

@@ -1,10 +1,6 @@
 import { supabaseAdmin } from "./supabase-admin";
 
-// Turns 0712345678, +254712345678 or 254712345678 into 254712345678
-export function normalisePhone(input: string): string | null {
-  const m = input.replace(/[\s-]/g, "").match(/^(?:\+?254|0)([17]\d{8})$/);
-  return m ? `254${m[1]}` : null;
-}
+export { normalisePhone } from "./contestant-rules";
 
 // Sends the M-Pesa prompt. Only the mock exists for now; IntaSend goes here later.
 export async function initiatePayment(tx: { id: string; phone: string; amount: number }) {

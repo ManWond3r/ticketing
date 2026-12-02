@@ -1,48 +1,76 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { getAdminUser } from "@/lib/supabase-server";
+import {
+  matchesImageSignature,
+  nextContestantCode,
+  supportedImageExtension,
+} from "@/lib/contestant-rules";
 
 const fail = (error: string, status = 400) => NextResponse.json({ error }, { status });
 
-// Codes look like C001, C002... counted per event
+// Read codes in bounded pages so large events are not truncated by the API limit.
 async function nextCode(eventId: string) {
-  const { data, error } = await supabaseAdmin
-    .from("contestants")
-    .select("code")
-    .eq("event_id", eventId)
-    .not("code", "is", null);
-  if (error) throw new Error("Could not generate a contestant code");
-  const max = (data ?? []).reduce((m, r) => {
-    const n = parseInt(String(r.code).replace(/\D/g, ""), 10);
-    return Number.isFinite(n) && n > m ? n : m;
-  }, 0);
-  return `C${String(max + 1).padStart(3, "0")}`;
+  const codes: (string | null)[] = [];
+  const pageSize = 100;
+  let offset = 0;
+  let total: number | null = null;
+
+  while (total === null || offset < total) {
+    const { data, count, error } = await supabaseAdmin
+      .from("contestants")
+      .select("code", { count: "exact" })
+      .eq("event_id", eventId)
+      .not("code", "is", null)
+      .range(offset, offset + pageSize - 1);
+    if (error) throw new Error("Could not generate a contestant code");
+    total = count;
+    const page = data ?? [];
+    codes.push(...page.map((row) => row.code));
+    if (!page.length) break;
+    offset += page.length;
+  }
+
+  return nextContestantCode(codes);
 }
 
 async function uploadPhoto(
   photo: FormDataEntryValue | null
-): Promise<{ url: string | null } | { error: string }> {
-  if (!(photo instanceof File) || photo.size === 0) return { url: null as string | null };
-  const allowedTypes: Record<string, string> = {
-    "image/jpeg": "jpg",
-    "image/png": "png",
-    "image/webp": "webp",
-  };
-  const ext = allowedTypes[photo.type];
+): Promise<{ url: string | null; path: string | null } | { error: string }> {
+  if (!(photo instanceof File) || photo.size === 0) return { url: null, path: null };
+  const ext = supportedImageExtension(photo.type);
   if (!ext) return { error: "Photo must be a JPEG, PNG, or WebP image" };
   if (photo.size > 4 * 1024 * 1024) return { error: "Photo must be under 4 MB" };
   const bytes = Buffer.from(await photo.arrayBuffer());
-  const isJpeg = bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
-  const isPng = bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
-  const isWebp =
-    bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP";
-  if (!(isJpeg || isPng || isWebp)) return { error: "The uploaded file is not a valid JPEG, PNG, or WebP image" };
+  if (!matchesImageSignature(photo.type, bytes)) {
+    return { error: "The uploaded file is not a valid JPEG, PNG, or WebP image" };
+  }
   const path = `contestants/${crypto.randomUUID()}.${ext}`;
   const { error } = await supabaseAdmin.storage
     .from("images")
     .upload(path, bytes, { contentType: photo.type });
   if (error) return { error: "Photo upload failed. Check the image storage configuration and try again." };
-  return { url: supabaseAdmin.storage.from("images").getPublicUrl(path).data.publicUrl };
+  return { url: supabaseAdmin.storage.from("images").getPublicUrl(path).data.publicUrl, path };
+}
+
+async function removeStoredContestantPhoto(publicUrl: string) {
+  const storagePrefix = "/storage/v1/object/public/images/";
+  let path: string;
+  try {
+    const url = new URL(publicUrl);
+    const expectedOrigin = new URL(process.env.NEXT_PUBLIC_SUPABASE_URL!).origin;
+    if (url.origin !== expectedOrigin || !url.pathname.startsWith(storagePrefix)) return;
+    path = decodeURIComponent(url.pathname.slice(storagePrefix.length));
+  } catch {
+    return;
+  }
+  if (!path.startsWith("contestants/") || path.split("/").includes("..")) return;
+  try {
+    const { error } = await supabaseAdmin.storage.from("images").remove([path]);
+    if (error) console.error("Could not remove replaced contestant photo");
+  } catch {
+    console.error("Could not remove replaced contestant photo");
+  }
 }
 
 // Add a contestant (approved straight away) or edit one
@@ -55,15 +83,17 @@ export async function POST(req: Request) {
   const eventId = String(form.get("event_id") ?? "");
   const name = String(form.get("name") ?? "").trim();
   if (name.length < 2 || name.length > 60) return fail("Enter a name (2 to 60 characters)");
+  let previousPhotoUrl: string | null = null;
 
   if (id) {
     const { data: existing, error } = await supabaseAdmin
       .from("contestants")
-      .select("id")
+      .select("id, photo_url")
       .eq("id", id)
       .maybeSingle();
     if (error) return fail("Could not load contestant. Try again.", 500);
     if (!existing) return fail("Contestant not found", 404);
+    previousPhotoUrl = existing.photo_url;
   } else {
     if (!eventId) return fail("Choose an event");
     const { data: event, error } = await supabaseAdmin
@@ -77,6 +107,15 @@ export async function POST(req: Request) {
 
   const photo = await uploadPhoto(form.get("photo"));
   if ("error" in photo) return fail(photo.error, 400);
+  const cleanupNewPhoto = async () => {
+    if (!photo.path) return;
+    try {
+      const { error } = await supabaseAdmin.storage.from("images").remove([photo.path]);
+      if (error) console.error("Could not clean up uploaded contestant photo");
+    } catch {
+      console.error("Could not clean up uploaded contestant photo");
+    }
+  };
 
   if (id) {
     const fields: Record<string, unknown> = { name };
@@ -87,8 +126,15 @@ export async function POST(req: Request) {
       .eq("id", id)
       .select("id")
       .maybeSingle();
-    if (error) return fail("Could not update contestant. Try again.", 500);
-    if (!updated) return fail("Contestant not found", 404);
+    if (error) {
+      await cleanupNewPhoto();
+      return fail("Could not update contestant. Try again.", 500);
+    }
+    if (!updated) {
+      await cleanupNewPhoto();
+      return fail("Contestant not found", 404);
+    }
+    if (photo.path && previousPhotoUrl) await removeStoredContestantPhoto(previousPhotoUrl);
     return NextResponse.json({ ok: true });
   }
 
@@ -100,8 +146,12 @@ export async function POST(req: Request) {
       status: "approved",
       code: await nextCode(eventId),
     });
-    if (error) return fail("Could not add contestant. Try again.", error.code === "23505" ? 409 : 500);
+    if (error) {
+      await cleanupNewPhoto();
+      return fail("Could not add contestant. Try again.", error.code === "23505" ? 409 : 500);
+    }
   } catch {
+    await cleanupNewPhoto();
     return fail("Could not add contestant. Try again.", 500);
   }
   return NextResponse.json({ ok: true });
@@ -152,7 +202,13 @@ export async function DELETE(req: Request) {
     return fail("Contestants with votes cannot be deleted. Change their status instead.", 409);
   }
 
-  const { error } = await supabaseAdmin.from("contestants").delete().eq("id", id);
+  const { data: deleted, error } = await supabaseAdmin
+    .from("contestants")
+    .delete()
+    .eq("id", id)
+    .select("id")
+    .maybeSingle();
   if (error) return fail("Could not delete. A contestant who has votes cannot be removed.", 409);
+  if (!deleted) return fail("Contestant not found", 404);
   return NextResponse.json({ ok: true });
 }

@@ -78,11 +78,16 @@ export async function POST(req: Request) {
 
   try {
     const { providerRef } = await initiatePayment({ id: tx.id, phone, amount });
-    await supabaseAdmin.from("transactions").update({ provider_ref: providerRef }).eq("id", tx.id);
+    const { error: updateError } = await supabaseAdmin
+      .from("transactions")
+      .update({ provider_ref: providerRef })
+      .eq("id", tx.id);
+    if (updateError) throw updateError;
 
     // MOCK ONLY: pretend M-Pesa confirmed straight away.
     // With a real provider, the callback route does this instead.
-    await fulfilTransaction(tx.id, `MOCK${Date.now()}`);
+    const fulfilled = await fulfilTransaction(tx.id, `MOCK${Date.now()}`);
+    if (!fulfilled) throw new Error("Transaction could not be fulfilled");
   } catch {
     await supabaseAdmin.from("transactions").update({ status: "failed" }).eq("id", tx.id);
     return fail("Payment could not be started", 502);
