@@ -31,7 +31,7 @@ async function EventsView({ searchParams }: { searchParams: SearchParams }) {
           placeholder="Search events..."
           className="w-full max-w-md rounded-lg bg-zinc-900 px-4 py-2 outline-none ring-1 ring-zinc-800 focus:ring-purple-600"
         />
-        <button className="rounded-lg bg-purple-600 px-5 py-2 font-medium">Search</button>
+        <button className="rounded-lg bg-[#d8b66a] px-5 py-2 font-semibold text-zinc-950">Search</button>
         {term && (
           <Link href="/events" className="rounded-lg border border-zinc-700 px-4 py-2">
             Clear
@@ -58,7 +58,7 @@ async function EventsView({ searchParams }: { searchParams: SearchParams }) {
 
 export default function EventsPage({ searchParams }: { searchParams: SearchParams }) {
   return (
-    <main className="mx-auto max-w-6xl px-4 py-12">
+    <main id="events" className="mx-auto max-w-6xl px-4 py-12">
       <h1 className="mb-8 text-4xl font-bold">All events</h1>
       <Suspense fallback={<p className="text-zinc-400">Loading events...</p>}>
         <EventsView searchParams={searchParams} />

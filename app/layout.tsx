@@ -16,8 +16,18 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: SITE.name,
+  title: {
+    default: SITE.name,
+    template: `%s | ${SITE.name}`,
+  },
   description: SITE.tagline,
+  applicationName: SITE.name,
+  openGraph: {
+    title: SITE.name,
+    description: `${SITE.tagline} ${SITE.slogan}`,
+    siteName: SITE.name,
+    type: "website",
+  },
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
@@ -26,7 +36,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       lang="en"
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
-      <body className="flex min-h-full flex-col bg-zinc-950 text-white">
+      <body className="flex min-h-full flex-col bg-[#09080b] text-white">
         <SiteHeader />
         <div className="flex-1">{children}</div>
         <SiteFooter />

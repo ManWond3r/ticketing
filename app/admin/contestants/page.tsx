@@ -24,7 +24,7 @@ async function ContestantsTable() {
         <h1 className="text-3xl font-bold">Contestants</h1>
         <Link
           href="/admin/contestants/new"
-          className="rounded-lg bg-purple-600 px-4 py-2 font-medium"
+          className="rounded-lg bg-[#d8b66a] px-4 py-2 font-semibold text-zinc-950"
         >
           Add contestant
         </Link>

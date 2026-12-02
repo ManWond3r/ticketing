@@ -15,7 +15,7 @@ async function EventsTable() {
     <>
       <div className="flex items-center justify-between">
         <h1 className="text-3xl font-bold">Events</h1>
-        <Link href="/admin/events/new" className="rounded-lg bg-purple-600 px-4 py-2 font-medium">
+        <Link href="/admin/events/new" className="rounded-lg bg-[#d8b66a] px-4 py-2 font-semibold text-zinc-950">
           New event
         </Link>
       </div>

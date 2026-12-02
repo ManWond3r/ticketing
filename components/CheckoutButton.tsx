@@ -22,6 +22,7 @@ export default function CheckoutButton(p: Props) {
   const [step, setStep] = useState<"form" | "waiting" | "done">("form");
   const [error, setError] = useState("");
   const [tickets, setTickets] = useState<string[]>([]);
+  const [pendingTransactionId, setPendingTransactionId] = useState<string | null>(null);
 
   const total = p.unitPrice * quantity;
   const max = p.type === "ticket" ? 10 : 100;
@@ -33,34 +34,47 @@ export default function CheckoutButton(p: Props) {
     setError("");
     setTickets([]);
     setQuantity(1);
+    if (step === "done") setPendingTransactionId(null);
   }
 
   async function pay() {
     setError("");
     setStep("waiting");
     try {
-      const res = await fetch("/api/checkout", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          eventId: p.eventId,
-          type: p.type,
-          quantity,
-          phone,
-          contestantId: p.contestantId,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error ?? "Something went wrong");
-        setStep("form");
-        return;
+      let transactionId = pendingTransactionId;
+      if (!transactionId) {
+        const res = await fetch("/api/checkout", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            eventId: p.eventId,
+            type: p.type,
+            quantity,
+            phone,
+            contestantId: p.contestantId,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          setError(data.error ?? "Something went wrong");
+          setStep("form");
+          return;
+        }
+        transactionId = data.transactionId;
+        if (typeof transactionId !== "string" || !transactionId) {
+          setError("The payment request did not return an order reference. Contact the organizer.");
+          setStep("form");
+          return;
+        }
+        setPendingTransactionId(transactionId);
       }
 
       // Check every 2 seconds, for up to 1 minute, whether the payment went through
       for (let i = 0; i < 30; i++) {
         await new Promise((r) => setTimeout(r, 2000));
-        const s = await (await fetch(`/api/checkout/${data.transactionId}`)).json();
+        const statusResponse = await fetch(`/api/checkout/${transactionId}`, { cache: "no-store" });
+        const s = await statusResponse.json();
+        if (!statusResponse.ok) throw new Error(s.error ?? "Could not check payment status");
         if (s.status === "completed") {
           setTickets(s.tickets ?? []);
           setStep("done");
@@ -68,11 +82,12 @@ export default function CheckoutButton(p: Props) {
         }
         if (s.status === "failed") {
           setError("Payment failed or was cancelled.");
+          setPendingTransactionId(null);
           setStep("form");
           return;
         }
       }
-      setError("No confirmation yet. If money left your account, contact the organizer.");
+      setError("Payment is still pending. Do not pay again; check its status here shortly.");
       setStep("form");
     } catch {
       setError("Network error. Please try again.");
@@ -99,10 +114,10 @@ export default function CheckoutButton(p: Props) {
                   {p.type === "ticket" ? "Number of tickets" : "Number of votes"}
                 </label>
                 <div className="mt-1 flex items-center gap-3">
-                  <button className="h-10 w-10 rounded-lg bg-zinc-800"
+                  <button disabled={!!pendingTransactionId} className="h-10 w-10 rounded-lg bg-zinc-800 disabled:opacity-40"
                     onClick={() => setQuantity(Math.max(1, quantity - 1))}>−</button>
                   <span className="w-8 text-center text-lg">{quantity}</span>
-                  <button className="h-10 w-10 rounded-lg bg-zinc-800"
+                  <button disabled={!!pendingTransactionId} className="h-10 w-10 rounded-lg bg-zinc-800 disabled:opacity-40"
                     onClick={() => setQuantity(Math.min(max, quantity + 1))}>+</button>
                 </div>
 
@@ -113,6 +128,7 @@ export default function CheckoutButton(p: Props) {
                   placeholder="0712345678"
                   inputMode="tel"
                   className="mt-1 w-full rounded-lg bg-zinc-800 px-3 py-2 outline-none"
+                  disabled={!!pendingTransactionId}
                 />
 
                 {error && <p className="mt-3 text-sm text-red-400">{error}</p>}
@@ -121,8 +137,8 @@ export default function CheckoutButton(p: Props) {
                   <button onClick={close} className="flex-1 rounded-lg border border-zinc-700 py-2">
                     Cancel
                   </button>
-                  <button onClick={pay} className="flex-1 rounded-lg bg-purple-600 py-2 font-medium">
-                    Pay KES {total.toLocaleString()}
+                  <button onClick={pay} className="flex-1 rounded-lg bg-[#d8b66a] py-2 font-semibold text-zinc-950">
+                    {pendingTransactionId ? "Check payment status" : `Pay KES ${total.toLocaleString()}`}
                   </button>
                 </div>
               </>
@@ -130,16 +146,16 @@ export default function CheckoutButton(p: Props) {
 
             {step === "waiting" && (
               <div className="py-8 text-center">
-                <p className="text-lg font-medium">Check your phone</p>
+                <p className="text-lg font-medium">M-Pesa request sent</p>
                 <p className="mt-2 text-sm text-zinc-400">
-                  Enter your M-Pesa PIN to approve KES {total.toLocaleString()}.
+                  Approve the KES {total.toLocaleString()} prompt on your phone. Tickets and votes are added after Safaricom confirms payment.
                 </p>
               </div>
             )}
 
             {step === "done" && (
               <div className="text-center">
-                <p className="text-xl font-semibold">Payment received ✓</p>
+                <p className="text-xl font-semibold">Payment confirmed ✓</p>
                 {p.type === "vote" ? (
                   <p className="mt-2 text-zinc-400">
                     Your {quantity} vote{quantity > 1 ? "s" : ""} for {p.contestantName} counted.
@@ -155,7 +171,7 @@ export default function CheckoutButton(p: Props) {
                     ))}
                   </div>
                 )}
-                <button onClick={close} className="mt-6 w-full rounded-lg bg-purple-600 py-2 font-medium">
+                <button onClick={close} className="mt-6 w-full rounded-lg bg-[#d8b66a] py-2 font-semibold text-zinc-950">
                   Done
                 </button>
               </div>

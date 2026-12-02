@@ -72,7 +72,7 @@ export default function AdminContestantForm({
       {error && <p className="text-sm text-red-400">{error}</p>}
       <button
         disabled={busy}
-        className="w-full rounded-lg bg-purple-600 py-3 font-medium disabled:opacity-50"
+        className="w-full rounded-lg bg-[#d8b66a] py-3 font-semibold text-zinc-950 disabled:opacity-50"
       >
         {busy ? "Saving..." : contestant ? "Save changes" : "Add contestant"}
       </button>

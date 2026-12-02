@@ -6,14 +6,14 @@ export default function SiteFooter() {
     <footer className="mt-16 border-t border-zinc-800">
       <div className="mx-auto flex max-w-6xl flex-wrap items-start justify-between gap-6 px-4 py-10 text-sm text-zinc-400">
         <div>
-          <p className="text-base font-semibold text-white">{SITE.name}</p>
+          <p className="font-serif text-lg font-semibold text-[#e1c477]">{SITE.name}</p>
           <p className="mt-2">{SITE.tagline}</p>
+          <p className="mt-1 text-xs uppercase tracking-[0.16em] text-purple-200/70">{SITE.slogan}</p>
         </div>
         <div className="space-y-2">
           <Link href="/events" className="block hover:text-white">Events</Link>
-          <a href={`mailto:${SITE.email}`} className="block hover:text-white">
-            {SITE.email}
-          </a>
+          <Link href="/login" className="block hover:text-white">Organizer sign in</Link>
+          {SITE.email && <a href={`mailto:${SITE.email}`} className="block hover:text-white">{SITE.email}</a>}
         </div>
       </div>
       <p className="border-t border-zinc-800 py-4 text-center text-xs text-zinc-500">

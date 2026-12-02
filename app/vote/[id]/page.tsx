@@ -112,7 +112,7 @@ async function VoteView({ params, searchParams }: { params: Params; searchParams
           placeholder="Search by name or code, e.g. MS01"
           className="w-full max-w-md rounded-lg bg-zinc-900 px-4 py-2 outline-none ring-1 ring-zinc-800 focus:ring-purple-600"
         />
-        <button className="rounded-lg bg-purple-600 px-5 py-2 font-medium">Search</button>
+        <button className="rounded-lg bg-[#d8b66a] px-5 py-2 font-semibold text-zinc-950">Search</button>
         {term && (
           <Link
             href={catId ? `/vote/${id}?cat=${catId}` : `/vote/${id}`}
@@ -156,7 +156,7 @@ async function VoteView({ params, searchParams }: { params: Params; searchParams
                       <span>{share}%</span>
                     </div>
                     <div className="mt-1 h-2 rounded-full bg-zinc-800">
-                      <div className="h-2 rounded-full bg-purple-600" style={{ width: `${share}%` }} />
+                      <div className="h-2 rounded-full bg-[#d8b66a]" style={{ width: `${share}%` }} />
                     </div>
                   </div>
                   {votingOpen ? (
@@ -167,7 +167,7 @@ async function VoteView({ params, searchParams }: { params: Params; searchParams
                       contestantId={c.id}
                       contestantName={c.name}
                       label={`Vote · KES ${Number(event.vote_price)}`}
-                      className="w-full rounded-lg bg-purple-600 py-2 font-medium"
+                      className="w-full rounded-lg bg-[#d8b66a] py-2 font-semibold text-zinc-950"
                     />
                   ) : (
                     <p className="text-center text-sm text-zinc-500">Voting closed</p>

@@ -9,6 +9,14 @@ const javascript = ts.transpileModule(source, {
 }).outputText;
 const rules = await import(`data:text/javascript;base64,${Buffer.from(javascript).toString("base64")}`);
 const { matchesImageSignature, nextContestantCode, normalisePhone, supportedImageExtension } = rules;
+const { matchesConfirmedPayment } = await import(
+  `data:text/javascript;base64,${Buffer.from(
+    ts.transpileModule(
+      await readFile(new URL("../lib/payment-rules.ts", import.meta.url), "utf8"),
+      { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 } }
+    ).outputText.replace('from "@/lib/contestant-rules"', `from "data:text/javascript;base64,${Buffer.from(javascript).toString("base64")}"`)
+  ).toString("base64")}`
+);
 
 test("normalisePhone accepts supported Kenyan mobile formats", () => {
   assert.equal(normalisePhone("0712 345 678"), "254712345678");
@@ -50,4 +58,21 @@ test("photo validation accepts supported formats only when file signatures match
   );
   assert.equal(matchesImageSignature("image/png", Uint8Array.from([1, 2, 3])), false);
   assert.equal(matchesImageSignature("image/svg+xml", new Uint8Array()), false);
+});
+
+test("payment callback matching requires the saved request, amount, phone and receipt", () => {
+  const payment = {
+    storedCheckoutRequestId: "ws_CO_123",
+    callbackCheckoutRequestId: "ws_CO_123",
+    expectedAmount: 250,
+    callbackAmount: 250,
+    expectedPhone: "0712345678",
+    callbackPhone: "254712345678",
+    receipt: "QWE123ASD9",
+  };
+  assert.equal(matchesConfirmedPayment(payment), true);
+  assert.equal(matchesConfirmedPayment({ ...payment, callbackCheckoutRequestId: "other" }), false);
+  assert.equal(matchesConfirmedPayment({ ...payment, callbackAmount: 249 }), false);
+  assert.equal(matchesConfirmedPayment({ ...payment, callbackPhone: "254712345679" }), false);
+  assert.equal(matchesConfirmedPayment({ ...payment, receipt: "" }), false);
 });

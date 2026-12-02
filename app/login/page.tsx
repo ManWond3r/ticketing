@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import { createBrowserClient } from "@supabase/ssr";
 
 const supabase = createBrowserClient(
@@ -9,6 +10,7 @@ const supabase = createBrowserClient(
 );
 
 export default function LoginPage() {
+  const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -23,7 +25,7 @@ export default function LoginPage() {
       setBusy(false);
       return;
     }
-    window.location.href = "/admin";
+    router.push("/admin");
   }
 
   const input =
@@ -31,7 +33,7 @@ export default function LoginPage() {
 
   return (
     <main className="mx-auto max-w-sm px-4 py-16">
-      <h1 className="text-3xl font-bold">Owner login</h1>
+      <h1 className="font-serif text-3xl font-bold">Organizer sign in</h1>
       <div className="mt-6 space-y-4">
         <div>
           <label className="text-sm text-zinc-400">Email</label>
@@ -50,7 +52,7 @@ export default function LoginPage() {
         <button
           onClick={login}
           disabled={busy}
-          className="w-full rounded-lg bg-purple-600 py-3 font-medium disabled:opacity-50"
+          className="w-full rounded-lg bg-[#d8b66a] py-3 font-semibold text-zinc-950 disabled:opacity-50"
         >
           {busy ? "Signing in..." : "Sign in"}
         </button>

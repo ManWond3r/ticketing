@@ -1,13 +1,22 @@
 import { supabaseAdmin } from "./supabase-admin";
+import { initiateDarajaStkPush } from "@/lib/daraja";
 
 export { normalisePhone } from "./contestant-rules";
 
-// Sends the M-Pesa prompt. Only the mock exists for now; IntaSend goes here later.
-export async function initiatePayment(tx: { id: string; phone: string; amount: number }) {
-  if (process.env.PAYMENT_PROVIDER === "mock") {
-    return { providerRef: `mock_${tx.id}` };
-  }
-  throw new Error("Payments are not configured");
+// Daraja acceptance only means the prompt was created; fulfillment waits for a verified callback.
+export async function initiatePayment(tx: {
+  id: string;
+  phone: string;
+  amount: number;
+  type: "ticket" | "vote";
+}) {
+  const result = await initiateDarajaStkPush({
+    transactionId: tx.id,
+    phone: tx.phone,
+    amount: tx.amount,
+    type: tx.type,
+  });
+  return { providerRef: result.checkoutRequestId };
 }
 
 // Marks a payment completed and creates the tickets or votes, all in one

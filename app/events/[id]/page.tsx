@@ -48,7 +48,7 @@ async function EventDetails({ params }: { params: Promise<{ id: string }> }) {
           type="ticket"
           unitPrice={Number(event.ticket_price)}
           label={`Buy ticket · KES ${Number(event.ticket_price).toLocaleString()}`}
-          className="rounded-lg bg-purple-600 px-6 py-3 font-medium"
+          className="rounded-lg bg-[#d8b66a] px-6 py-3 font-semibold text-zinc-950"
         />
         {event.vote_price && (
           <Link
@@ -58,14 +58,12 @@ async function EventDetails({ params }: { params: Promise<{ id: string }> }) {
             Go to voting page
           </Link>
         )}
-        {event.vote_price && (
-          <Link
-            href={`/register/${event.id}`}
-            className="rounded-lg border border-zinc-700 px-6 py-3 font-medium"
-          >
-            Register as contestant
-          </Link>
-        )}
+        <Link
+          href={`/register/${event.id}`}
+          className="rounded-lg border border-[#d8b66a]/40 px-6 py-3 font-medium text-[#e1c477] hover:bg-[#d8b66a]/10"
+        >
+          Register as contestant
+        </Link>
       </div>
 
       {ranked.length > 0 && (

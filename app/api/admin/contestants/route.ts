@@ -193,7 +193,7 @@ export async function DELETE(req: Request) {
 
   const { data: contestant, error: lookupError } = await supabaseAdmin
     .from("contestants")
-    .select("id, vote_total")
+    .select("id, vote_total, photo_url")
     .eq("id", id)
     .maybeSingle();
   if (lookupError) return fail("Could not verify contestant. Try again.", 500);
@@ -210,5 +210,6 @@ export async function DELETE(req: Request) {
     .maybeSingle();
   if (error) return fail("Could not delete. A contestant who has votes cannot be removed.", 409);
   if (!deleted) return fail("Contestant not found", 404);
+  if (contestant.photo_url) await removeStoredContestantPhoto(contestant.photo_url);
   return NextResponse.json({ ok: true });
 }

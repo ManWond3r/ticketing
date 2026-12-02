@@ -24,7 +24,7 @@ export default function EventCard({ e }: { e: EventCardData }) {
       </div>
       <div className="space-y-2 p-4">
         {votingOpen && (
-          <span className="rounded-full bg-purple-600 px-2 py-1 text-xs">VOTING OPEN</span>
+          <span className="rounded-full bg-[#d8b66a] px-2 py-1 text-xs font-semibold text-zinc-950">VOTING OPEN</span>
         )}
         <h2 className="text-xl font-semibold">
           <Link href={`/events/${e.id}`}>{e.title}</Link>
@@ -39,7 +39,7 @@ export default function EventCard({ e }: { e: EventCardData }) {
         <div className="flex gap-2 pt-2">
           <Link
             href={`/events/${e.id}`}
-            className="flex-1 rounded-lg bg-purple-600 py-2 text-center font-medium"
+            className="flex-1 rounded-lg bg-[#d8b66a] py-2 text-center font-semibold text-zinc-950 hover:bg-[#e8ce8e]"
           >
             Buy ticket
           </Link>
@@ -52,6 +52,9 @@ export default function EventCard({ e }: { e: EventCardData }) {
             </Link>
           )}
         </div>
+        <Link href={`/register/${e.id}`} className="inline-block pt-2 text-sm text-[#e1c477] hover:text-white">
+          Register as contestant
+        </Link>
       </div>
     </article>
   );

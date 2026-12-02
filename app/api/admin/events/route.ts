@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { getAdminUser } from "@/lib/supabase-server";
+import { matchesImageSignature, supportedImageExtension } from "@/lib/contestant-rules";
 
 const fail = (error: string, status = 400) => NextResponse.json({ error }, { status });
 
@@ -29,9 +30,9 @@ export async function POST(req: Request) {
   const status = String(form.get("status") ?? "draft");
 
   if (title.length < 2) return fail("Enter a title");
-  if (!Number.isFinite(ticketPrice) || ticketPrice <= 0) return fail("Enter a ticket price above 0");
-  if (votePrice !== null && (!Number.isFinite(votePrice) || votePrice <= 0)) {
-    return fail("Enter a valid vote price, or leave it empty for no voting");
+  if (!Number.isSafeInteger(ticketPrice) || ticketPrice <= 0) return fail("Enter a whole KES ticket price above 0");
+  if (votePrice !== null && (!Number.isSafeInteger(votePrice) || votePrice <= 0)) {
+    return fail("Enter a whole KES vote price, or leave it empty for no voting");
   }
   if (!startsAt) return fail("Enter the event date and time");
   if (votePrice !== null && !votingEndsAt) return fail("Enter when voting ends");
@@ -48,29 +49,55 @@ export async function POST(req: Request) {
     status,
   };
 
+  let posterPath: string | null = null;
   const poster = form.get("poster");
   if (poster instanceof File && poster.size > 0) {
-    if (!poster.type.startsWith("image/")) return fail("Poster must be an image");
+    const extension = supportedImageExtension(poster.type);
+    if (!extension) return fail("Poster must be a JPEG, PNG or WebP image");
     if (poster.size > 4 * 1024 * 1024) return fail("Poster must be under 4 MB");
-    const ext =
-      (poster.name.split(".").pop() ?? "jpg").toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 5) ||
-      "jpg";
-    const path = `events/${crypto.randomUUID()}.${ext}`;
+    const bytes = Buffer.from(await poster.arrayBuffer());
+    if (!matchesImageSignature(poster.type, bytes)) return fail("The uploaded file is not a valid image");
+    posterPath = `events/${crypto.randomUUID()}.${extension}`;
     const { error: upErr } = await supabaseAdmin.storage
       .from("images")
-      .upload(path, Buffer.from(await poster.arrayBuffer()), { contentType: poster.type });
+      .upload(posterPath, bytes, { contentType: poster.type });
     if (upErr) return fail(`Poster upload failed: ${upErr.message}`, 500);
-    fields.image_url = supabaseAdmin.storage.from("images").getPublicUrl(path).data.publicUrl;
+    fields.image_url = supabaseAdmin.storage.from("images").getPublicUrl(posterPath).data.publicUrl;
   }
 
+  const cleanupPoster = async () => {
+    if (!posterPath) return;
+    try {
+      const { error } = await supabaseAdmin.storage.from("images").remove([posterPath]);
+      if (error) console.error("Could not clean up unlinked event poster");
+    } catch {
+      console.error("Could not clean up unlinked event poster");
+    }
+  };
+
   if (id) {
-    const { error } = await supabaseAdmin.from("events").update(fields).eq("id", id);
-    if (error) return fail(error.message, 500);
+    const { data: updated, error } = await supabaseAdmin
+      .from("events")
+      .update(fields)
+      .eq("id", id)
+      .select("id")
+      .maybeSingle();
+    if (error) {
+      await cleanupPoster();
+      return fail("Could not update event. Try again.", 500);
+    }
+    if (!updated) {
+      await cleanupPoster();
+      return fail("Event not found", 404);
+    }
   } else {
     const { error } = await supabaseAdmin
       .from("events")
       .insert({ ...fields, organizer_id: admin.id });
-    if (error) return fail(error.message, 500);
+    if (error) {
+      await cleanupPoster();
+      return fail("Could not create event. Try again.", 500);
+    }
   }
   return NextResponse.json({ ok: true });
 }

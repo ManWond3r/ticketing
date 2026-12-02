@@ -23,7 +23,7 @@ export default function HowItWorks() {
       <div className="mt-8 grid gap-6 sm:grid-cols-3">
         {steps.map((s) => (
           <div key={s.n} className="rounded-2xl border border-zinc-800 bg-zinc-900 p-6">
-            <span className="flex h-10 w-10 items-center justify-center rounded-full bg-purple-600 font-semibold">
+            <span className="flex h-10 w-10 items-center justify-center rounded-full bg-[#d8b66a] font-semibold text-zinc-950">
               {s.n}
             </span>
             <h3 className="mt-4 text-lg font-semibold">{s.title}</h3>
