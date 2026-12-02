@@ -14,8 +14,7 @@ export default function Hero() {
           Tickets, votes and unforgettable events, all in one place.
         </h1>
         <p className="mt-6 max-w-xl text-lg text-zinc-400">
-          Buy your ticket, back your favourite contestant, or host your own
-          event and get paid straight to M-Pesa.
+                   Buy your ticket or back your favourite contestant, and pay with M-Pesa.
         </p>
 
         <div className="mt-8 flex flex-wrap gap-3">
@@ -25,12 +24,7 @@ export default function Hero() {
           >
             Browse events
           </Link>
-          <Link
-            href="/host"
-            className="rounded-lg border border-zinc-700 px-6 py-3 font-medium"
-          >
-            Host an event
-          </Link>
+         
         </div>
 
         <ul className="mt-10 flex flex-wrap gap-3 text-sm text-zinc-300">

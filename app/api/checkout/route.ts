@@ -44,6 +44,7 @@ export async function POST(req: Request) {
       .select("id")
       .eq("id", contestantId)
       .eq("event_id", event.id)
+      .eq("status", "approved")
       .maybeSingle();
     if (!contestant) return fail("Contestant not found", 404);
     unitPrice = Number(event.vote_price);

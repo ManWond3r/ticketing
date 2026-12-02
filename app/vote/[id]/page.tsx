@@ -34,6 +34,7 @@ async function VoteView({ params, searchParams }: { params: Params; searchParams
     .from("contestants")
     .select("id, name, photo_url, category_id, code, vote_total")
     .eq("event_id", id)
+    .eq("status", "approved")
     .order("vote_total", { ascending: false });
 
   const inCategory = (all ?? []).filter((c) => !catId || c.category_id === catId);

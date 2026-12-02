@@ -15,7 +15,7 @@ async function EventsView({ searchParams }: { searchParams: SearchParams }) {
 
   let query = supabase
     .from("events")
-    .select("id, title, image_url, ticket_price, vote_price, starts_at, voting_ends_at")
+    .select("id, title, image_url, ticket_price, vote_price, starts_at, voting_ends_at, venue")
     .eq("status", "published")
     .order("starts_at");
   if (term) query = query.ilike("title", `%${term}%`);

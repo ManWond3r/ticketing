@@ -14,31 +14,13 @@ export async function initiatePayment(tx: { id: string; phone: string; amount: n
   throw new Error("Payments are not configured");
 }
 
-// Marks a pending payment as completed and creates the tickets or votes.
-// Safe to call twice: only the first call finds a "pending" row to update.
+// Marks a payment completed and creates the tickets or votes, all in one
+// database step. Safe to call twice: a completed payment is never redone.
 export async function fulfilTransaction(transactionId: string, receipt: string) {
-  const { data: tx } = await supabaseAdmin
-    .from("transactions")
-    .update({ status: "completed", mpesa_receipt: receipt })
-    .eq("id", transactionId)
-    .eq("status", "pending")
-    .select()
-    .maybeSingle();
-
-  if (!tx) return false; // already processed
-
-  if (tx.type === "ticket") {
-    const rows = Array.from({ length: tx.quantity }, () => ({
-      transaction_id: tx.id,
-      event_id: tx.event_id,
-    }));
-    await supabaseAdmin.from("tickets").insert(rows);
-  } else {
-    await supabaseAdmin.from("votes").insert({
-      transaction_id: tx.id,
-      contestant_id: tx.contestant_id,
-      quantity: tx.quantity,
-    });
-  }
-  return true;
+  const { data, error } = await supabaseAdmin.rpc("fulfil_transaction", {
+    p_tx: transactionId,
+    p_receipt: receipt,
+  });
+  if (error) throw new Error(error.message);
+  return data === true;
 }

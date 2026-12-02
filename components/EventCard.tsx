@@ -8,6 +8,7 @@ export type EventCardData = {
   vote_price: number | string | null;
   starts_at: string;
   voting_ends_at: string | null;
+  venue?: string | null;
 };
 
 export default function EventCard({ e }: { e: EventCardData }) {
@@ -30,7 +31,10 @@ export default function EventCard({ e }: { e: EventCardData }) {
         </h2>
         <p className="text-sm text-zinc-400">
           {new Date(e.starts_at).toLocaleDateString("en-KE", { dateStyle: "medium" })}
-          {" · "}KES {Number(e.ticket_price).toLocaleString()}
+          {e.venue ? ` · ${e.venue}` : ""}
+        </p>
+        <p className="text-sm text-zinc-400">
+          Ticket: KES {Number(e.ticket_price).toLocaleString()}
         </p>
         <div className="flex gap-2 pt-2">
           <Link
@@ -41,7 +45,7 @@ export default function EventCard({ e }: { e: EventCardData }) {
           </Link>
           {e.vote_price && (
             <Link
-              href={`/events/${e.id}`}
+              href={`/vote/${e.id}`}
               className="flex-1 rounded-lg border border-zinc-700 py-2 text-center"
             >
               Vote

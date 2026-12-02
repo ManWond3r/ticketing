@@ -1,0 +1,63 @@
+import { Suspense } from "react";
+import Link from "next/link";
+import { supabaseAdmin } from "@/lib/supabase-admin";
+import { requireAdmin } from "@/lib/supabase-server";
+import DeleteEventButton from "@/components/DeleteEventButton";
+
+async function EventsTable() {
+  await requireAdmin();
+  const { data: events } = await supabaseAdmin
+    .from("events")
+    .select("id, title, status, starts_at, venue")
+    .order("starts_at", { ascending: false });
+
+  return (
+    <>
+      <div className="flex items-center justify-between">
+        <h1 className="text-3xl font-bold">Events</h1>
+        <Link href="/admin/events/new" className="rounded-lg bg-purple-600 px-4 py-2 font-medium">
+          New event
+        </Link>
+      </div>
+      {!events?.length ? (
+        <p className="mt-6 text-zinc-400">No events yet.</p>
+      ) : (
+        <div className="mt-6 space-y-3">
+          {events.map((e) => (
+            <div
+              key={e.id}
+              className="flex flex-wrap items-center gap-4 rounded-xl bg-zinc-900 p-4"
+            >
+              <div className="min-w-48 flex-1">
+                <p className="font-medium">{e.title}</p>
+                <p className="text-sm text-zinc-400">
+                  {new Date(e.starts_at).toLocaleDateString("en-KE", { dateStyle: "medium" })}
+                  {e.venue ? ` · ${e.venue}` : ""}
+                </p>
+              </div>
+              <span
+                className={`rounded-full px-2 py-1 text-xs ${
+                  e.status === "published" ? "bg-purple-600" : "bg-zinc-700"
+                }`}
+              >
+                {e.status}
+              </span>
+              <Link href={`/admin/events/${e.id}`} className="text-purple-400 hover:text-purple-300">
+                Edit
+              </Link>
+              <DeleteEventButton id={e.id} title={e.title} />
+            </div>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
+export default function AdminEventsPage() {
+  return (
+    <Suspense fallback={<p className="text-zinc-400">Loading...</p>}>
+      <EventsTable />
+    </Suspense>
+  );
+}
