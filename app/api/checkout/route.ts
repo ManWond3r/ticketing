@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { normalisePhone, initiatePayment } from "@/lib/payments";
 import { DarajaInitiationError } from "@/lib/daraja";
+import { isVotingOpen } from "@/lib/payment-rules";
 
 const fail = (error: string, status = 400) => NextResponse.json({ error }, { status });
 
@@ -34,7 +35,7 @@ export async function POST(req: Request) {
     unitPrice = Number(event.ticket_price);
     if (!Number.isSafeInteger(unitPrice) || unitPrice <= 0) return fail("Ticket price must be a positive whole KES amount");
   } else {
-    if (!event.vote_price || !event.voting_ends_at || new Date(event.voting_ends_at) < new Date()) {
+    if (!event.vote_price || !isVotingOpen(event.voting_ends_at)) {
       return fail("Voting is closed for this event");
     }
     const { data: contestant, error: contestantError } = await supabaseAdmin

@@ -11,7 +11,10 @@ async function EventList() {
     .eq("status", "published")
     .order("starts_at");
 
-  if (error) console.error(error);
+  if (error) {
+    console.error("Could not load homepage events", error);
+    return <p role="alert" className="text-red-300">Events are temporarily unavailable. Please try again shortly.</p>;
+  }
   if (!events?.length) return <p className="text-zinc-400">No events yet.</p>;
 
   return (

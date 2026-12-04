@@ -1,5 +1,11 @@
 import { normalisePhone } from "@/lib/contestant-rules";
 
+export function isVotingOpen(votingEndsAt: string | null | undefined, now = Date.now()): boolean {
+  if (!votingEndsAt) return false;
+  const end = Date.parse(votingEndsAt);
+  return Number.isFinite(end) && end > now;
+}
+
 export function matchesConfirmedPayment(input: {
   storedCheckoutRequestId: string;
   callbackCheckoutRequestId: string;

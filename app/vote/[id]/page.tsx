@@ -16,26 +16,35 @@ async function VoteView({ params, searchParams }: { params: Params; searchParams
   const catId = first(sp.cat);
   const term = (first(sp.q) ?? "").trim().slice(0, 60).toLowerCase();
 
-  const { data: event } = await supabase
+  const { data: event, error: eventError } = await supabase
     .from("events")
-    .select("*")
+    .select("id, title, vote_price, voting_ends_at, status")
     .eq("id", id)
     .eq("status", "published")
     .maybeSingle();
+  if (eventError) {
+    console.error("Could not load voting event", eventError.message);
+    return <p role="alert" className="rounded-xl bg-zinc-900 p-5 text-red-300">Voting is temporarily unavailable. Please try again shortly.</p>;
+  }
   if (!event) notFound();
 
-  const { data: categories } = await supabase
+  const { data: categories, error: categoriesError } = await supabase
     .from("contest_categories")
     .select("id, name")
     .eq("event_id", id)
     .order("sort_order");
 
-  const { data: all } = await supabase
+  const { data: all, error: contestantsError } = await supabase
     .from("contestants")
     .select("id, name, photo_url, category_id, code, vote_total")
     .eq("event_id", id)
     .eq("status", "approved")
     .order("vote_total", { ascending: false });
+
+  if (categoriesError || contestantsError) {
+    console.error("Could not load public voting data", categoriesError?.message, contestantsError?.message);
+    return <p role="alert" className="rounded-xl bg-zinc-900 p-5 text-red-300">Contestant voting data is temporarily unavailable. Please try again shortly.</p>;
+  }
 
   const inCategory = (all ?? []).filter((c) => !catId || c.category_id === catId);
   const total = inCategory.reduce((sum, c) => sum + Number(c.vote_total ?? 0), 0);

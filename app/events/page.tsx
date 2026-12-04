@@ -21,6 +21,7 @@ async function EventsView({ searchParams }: { searchParams: SearchParams }) {
   if (term) query = query.ilike("title", `%${term}%`);
 
   const { data: events, error } = await query;
+  if (error) console.error("Could not load public events", error.message);
 
   return (
     <>
@@ -40,7 +41,7 @@ async function EventsView({ searchParams }: { searchParams: SearchParams }) {
       </form>
 
       {error ? (
-        <p className="text-red-400">Error: {error.message}</p>
+        <p role="alert" className="text-red-300">Events are temporarily unavailable. Please try again shortly.</p>
       ) : !events?.length ? (
         <p className="text-zinc-400">
           {term ? `No events match "${term}".` : "No events yet."}

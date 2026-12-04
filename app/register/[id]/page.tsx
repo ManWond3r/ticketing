@@ -7,12 +7,16 @@ import RegisterForm from "@/components/RegisterForm";
 async function RegisterView({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
 
-  const { data: event } = await supabase
+  const { data: event, error: eventError } = await supabase
     .from("events")
     .select("id, title")
     .eq("id", id)
     .eq("status", "published")
     .maybeSingle();
+  if (eventError) {
+    console.error("Could not load registration event", eventError.message);
+    return <p role="alert" className="rounded-xl bg-zinc-900 p-5 text-red-300">Registration is temporarily unavailable. Please try again shortly.</p>;
+  }
   if (!event) notFound();
 
   const { data: categories, error: categoryError } = await supabase

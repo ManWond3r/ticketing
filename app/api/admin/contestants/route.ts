@@ -3,6 +3,7 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 import { getAdminUser } from "@/lib/supabase-server";
 import {
   matchesImageSignature,
+  normalisePhone,
   nextContestantCode,
   supportedImageExtension,
 } from "@/lib/contestant-rules";
@@ -88,12 +89,70 @@ export async function POST(req: Request) {
   if (id) {
     const { data: existing, error } = await supabaseAdmin
       .from("contestants")
-      .select("id, photo_url")
+      .select("id, photo_url, event_id, phone")
       .eq("id", id)
       .maybeSingle();
     if (error) return fail("Could not load contestant. Try again.", 500);
     if (!existing) return fail("Contestant not found", 404);
     previousPhotoUrl = existing.photo_url;
+
+    const phone = normalisePhone(String(form.get("phone") ?? ""));
+    if (!phone) return fail("Enter a valid Safaricom number, e.g. 0712345678");
+    if (phone !== existing.phone) {
+      const { count, error: duplicateError } = await supabaseAdmin
+        .from("contestants")
+        .select("id", { count: "exact", head: true })
+        .eq("event_id", existing.event_id)
+        .eq("phone", phone)
+        .neq("id", existing.id);
+      if (duplicateError) return fail("Could not verify this phone number. Try again.", 500);
+      if (count) return fail("This number is already registered for this event", 409);
+    }
+
+    const { data: categories, error: categoryError } = await supabaseAdmin
+      .from("contest_categories")
+      .select("id")
+      .eq("event_id", existing.event_id);
+    if (categoryError) return fail("Could not verify contestant category. Try again.", 500);
+    const submittedCategoryId = String(form.get("category_id") ?? "").trim() || null;
+    if (submittedCategoryId && !categories.some((category) => category.id === submittedCategoryId)) {
+      return fail("Choose a category for this event");
+    }
+
+    const photo = await uploadPhoto(form.get("photo"));
+    if ("error" in photo) return fail(photo.error, 400);
+    const fields: Record<string, unknown> = {
+      name,
+      phone,
+      category_id: categories.length ? submittedCategoryId : null,
+    };
+    if (photo.url) fields.photo_url = photo.url;
+    const cleanupNewPhoto = async () => {
+      if (!photo.path) return;
+      try {
+        const { error: cleanupError } = await supabaseAdmin.storage.from("images").remove([photo.path]);
+        if (cleanupError) console.error("Could not clean up uploaded contestant photo");
+      } catch {
+        console.error("Could not clean up uploaded contestant photo");
+      }
+    };
+
+    const { data: updated, error: updateError } = await supabaseAdmin
+      .from("contestants")
+      .update(fields)
+      .eq("id", id)
+      .select("id")
+      .maybeSingle();
+    if (updateError) {
+      await cleanupNewPhoto();
+      return fail("Could not update contestant. Try again.", 500);
+    }
+    if (!updated) {
+      await cleanupNewPhoto();
+      return fail("Contestant not found", 404);
+    }
+    if (photo.path && previousPhotoUrl) await removeStoredContestantPhoto(previousPhotoUrl);
+    return NextResponse.json({ ok: true });
   } else {
     if (!eventId) return fail("Choose an event");
     const { data: event, error } = await supabaseAdmin
@@ -116,27 +175,6 @@ export async function POST(req: Request) {
       console.error("Could not clean up uploaded contestant photo");
     }
   };
-
-  if (id) {
-    const fields: Record<string, unknown> = { name };
-    if (photo.url) fields.photo_url = photo.url;
-    const { data: updated, error } = await supabaseAdmin
-      .from("contestants")
-      .update(fields)
-      .eq("id", id)
-      .select("id")
-      .maybeSingle();
-    if (error) {
-      await cleanupNewPhoto();
-      return fail("Could not update contestant. Try again.", 500);
-    }
-    if (!updated) {
-      await cleanupNewPhoto();
-      return fail("Contestant not found", 404);
-    }
-    if (photo.path && previousPhotoUrl) await removeStoredContestantPhoto(previousPhotoUrl);
-    return NextResponse.json({ ok: true });
-  }
 
   try {
     const { error } = await supabaseAdmin.from("contestants").insert({

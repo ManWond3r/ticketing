@@ -7,16 +7,29 @@ import AdminContestantForm from "@/components/AdminContestantForm";
 async function EditContestant({ params }: { params: Promise<{ id: string }> }) {
   await requireAdmin();
   const { id } = await params;
-  const { data: c } = await supabaseAdmin
+  const { data: c, error } = await supabaseAdmin
     .from("contestants")
-    .select("id, name, photo_url")
+    .select("id, name, photo_url, phone, event_id, category_id")
     .eq("id", id)
     .maybeSingle();
+  if (error) {
+    console.error("Could not load contestant for editing", error.message);
+    return <p role="alert" className="text-red-300">Contestant details could not be loaded. Please try again.</p>;
+  }
   if (!c) notFound();
+  const { data: categories, error: categoriesError } = await supabaseAdmin
+    .from("contest_categories")
+    .select("id, name")
+    .eq("event_id", c.event_id)
+    .order("sort_order");
+  if (categoriesError) {
+    console.error("Could not load contestant categories", categoriesError.message);
+    return <p role="alert" className="text-red-300">Contestant categories could not be loaded. Please try again.</p>;
+  }
   return (
     <>
       <h1 className="mb-6 text-3xl font-bold">Edit contestant</h1>
-      <AdminContestantForm contestant={c} />
+      <AdminContestantForm contestant={c} categories={categories ?? []} />
     </>
   );
 }

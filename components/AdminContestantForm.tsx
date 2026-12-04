@@ -4,14 +4,23 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 
 type EventOption = { id: string; title: string };
-type ContestantData = { id: string; name: string; photo_url: string | null };
+type CategoryOption = { id: string; name: string };
+type ContestantData = {
+  id: string;
+  name: string;
+  photo_url: string | null;
+  phone: string | null;
+  category_id: string | null;
+};
 
 export default function AdminContestantForm({
   events,
   contestant,
+  categories = [],
 }: {
   events?: EventOption[];
   contestant?: ContestantData;
+  categories?: CategoryOption[];
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
@@ -59,15 +68,32 @@ export default function AdminContestantForm({
         </div>
       )}
       <div>
-        <label className={label}>Name</label>
-        <input name="name" defaultValue={contestant?.name ?? ""} className={input} />
+        <label htmlFor="contestant-name" className={label}>Full name</label>
+        <input id="contestant-name" name="name" defaultValue={contestant?.name ?? ""} minLength={2} maxLength={60} required className={input} />
       </div>
+      {contestant && (
+        <>
+          <div>
+            <label htmlFor="contestant-phone" className={label}>Phone number</label>
+            <input id="contestant-phone" name="phone" type="tel" inputMode="tel" defaultValue={contestant.phone ?? ""} required className={input} />
+          </div>
+          {categories.length > 0 && (
+            <div>
+              <label htmlFor="contestant-category" className={label}>Category</label>
+              <select id="contestant-category" name="category_id" defaultValue={contestant.category_id ?? ""} className={input}>
+                <option value="">No category</option>
+                {categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}
+              </select>
+            </div>
+          )}
+        </>
+      )}
       <div>
-        <label className={label}>Photo (image, max 4 MB)</label>
+        <label htmlFor="contestant-photo" className={label}>Photo (JPEG, PNG or WebP; max 4 MB)</label>
         {contestant?.photo_url && (
           <img src={contestant.photo_url} alt="" className="mt-2 h-32 rounded-lg object-cover" />
         )}
-        <input type="file" name="photo" accept="image/*" className={input} />
+        <input id="contestant-photo" type="file" name="photo" accept="image/jpeg,image/png,image/webp" className={input} />
       </div>
       {error && <p className="text-sm text-red-400">{error}</p>}
       <button

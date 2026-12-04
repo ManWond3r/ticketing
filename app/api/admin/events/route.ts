@@ -61,7 +61,10 @@ export async function POST(req: Request) {
     const { error: upErr } = await supabaseAdmin.storage
       .from("images")
       .upload(posterPath, bytes, { contentType: poster.type });
-    if (upErr) return fail(`Poster upload failed: ${upErr.message}`, 500);
+    if (upErr) {
+      console.error("Could not upload event poster", upErr.message);
+      return fail("Poster upload failed. Check image storage and try again.", 500);
+    }
     fields.image_url = supabaseAdmin.storage.from("images").getPublicUrl(posterPath).data.publicUrl;
   }
 
@@ -109,7 +112,37 @@ export async function DELETE(req: Request) {
   const id = new URL(req.url).searchParams.get("id");
   if (!id) return fail("Missing id");
 
-  const { error } = await supabaseAdmin.from("events").delete().eq("id", id);
-  if (error) return fail("Could not delete. If it has payments, set it to draft instead.", 409);
+  const { data: event, error: eventError } = await supabaseAdmin
+    .from("events")
+    .select("id")
+    .eq("id", id)
+    .maybeSingle();
+  if (eventError) return fail("Could not verify event. Try again.", 500);
+  if (!event) return fail("Event not found", 404);
+
+  // Never remove event records that have dependent operational data. This is an
+  // application guard; database foreign keys are still needed against races.
+  const related = await Promise.all([
+    supabaseAdmin.from("contestants").select("id", { count: "exact", head: true }).eq("event_id", id),
+    supabaseAdmin.from("contest_categories").select("id", { count: "exact", head: true }).eq("event_id", id),
+    supabaseAdmin.from("transactions").select("id", { count: "exact", head: true }).eq("event_id", id),
+    supabaseAdmin.from("tickets").select("id", { count: "exact", head: true }).eq("event_id", id),
+  ]);
+  if (related.some((result) => result.error)) {
+    console.error("Could not check event dependencies before deletion", id);
+    return fail("Could not verify whether this event has related data. Try again.", 500);
+  }
+  if (related.some((result) => (result.count ?? 0) > 0)) {
+    return fail("This event has categories, contestants, payments, or tickets and cannot be deleted. Set it to draft instead.", 409);
+  }
+
+  const { data: deleted, error } = await supabaseAdmin
+    .from("events")
+    .delete()
+    .eq("id", id)
+    .select("id")
+    .maybeSingle();
+  if (error) return fail("Could not delete event. Try again.", 409);
+  if (!deleted) return fail("Event not found", 404);
   return NextResponse.json({ ok: true });
 }

@@ -8,7 +8,11 @@ import AdminCategoryManager from "@/components/AdminCategoryManager";
 async function EditEvent({ params }: { params: Promise<{ id: string }> }) {
   await requireAdmin();
   const { id } = await params;
-  const { data: event } = await supabaseAdmin.from("events").select("*").eq("id", id).maybeSingle();
+  const { data: event, error } = await supabaseAdmin.from("events").select("*").eq("id", id).maybeSingle();
+  if (error) {
+    console.error("Could not load event for editing", error.message);
+    return <p role="alert" className="text-red-300">Event details could not be loaded. Please try again.</p>;
+  }
   if (!event) notFound();
   const { data: categories, error: categoryError } = await supabaseAdmin
     .from("contest_categories")

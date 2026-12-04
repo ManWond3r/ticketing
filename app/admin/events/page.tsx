@@ -6,10 +6,15 @@ import DeleteEventButton from "@/components/DeleteEventButton";
 
 async function EventsTable() {
   await requireAdmin();
-  const { data: events } = await supabaseAdmin
+  const { data: events, error } = await supabaseAdmin
     .from("events")
     .select("id, title, status, starts_at, venue")
     .order("starts_at", { ascending: false });
+
+  if (error) {
+    console.error("Could not load admin events", error.message);
+    return <p role="alert" className="text-red-300">Events could not be loaded. Please refresh and try again.</p>;
+  }
 
   return (
     <>

@@ -4,7 +4,7 @@ import { requireAdmin } from "@/lib/supabase-server";
 
 async function PaymentsTable() {
   await requireAdmin();
-  const [{ data: transactions, error }, { data: events }] = await Promise.all([
+  const [{ data: transactions, error }, { data: events, error: eventsError }] = await Promise.all([
     supabaseAdmin
       .from("transactions")
       .select("id, event_id, type, quantity, amount, phone, status, provider_ref, created_at")
@@ -13,7 +13,8 @@ async function PaymentsTable() {
     supabaseAdmin.from("events").select("id, title"),
   ]);
 
-  if (error) {
+  if (error || eventsError) {
+    console.error("Could not load admin payment report", error?.message, eventsError?.message);
     return <p role="alert" className="mt-6 text-sm text-red-300">Payments could not be loaded. Please try again.</p>;
   }
   const titles = new Map((events ?? []).map((event) => [event.id, event.title]));

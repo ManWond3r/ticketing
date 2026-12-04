@@ -6,11 +6,17 @@ import ContestantActions from "@/components/ContestantActions";
 
 async function ContestantsTable() {
   await requireAdmin();
-  const { data } = await supabaseAdmin
-    .from("contestants")
-    .select("id, name, code, status, vote_total, photo_url, event_id")
-    .order("created_at", { ascending: false });
-  const { data: events } = await supabaseAdmin.from("events").select("id, title");
+  const [{ data, error }, { data: events, error: eventsError }] = await Promise.all([
+    supabaseAdmin
+      .from("contestants")
+      .select("id, name, code, status, vote_total, photo_url, event_id")
+      .order("created_at", { ascending: false }),
+    supabaseAdmin.from("events").select("id, title"),
+  ]);
+  if (error || eventsError) {
+    console.error("Could not load admin contestants", error?.message, eventsError?.message);
+    return <p role="alert" className="text-red-300">Contestant records could not be loaded. Please refresh and try again.</p>;
+  }
   const titles = new Map((events ?? []).map((e) => [e.id, e.title]));
 
   // Pending entries first, so they are never missed

@@ -7,16 +7,20 @@ import CheckoutButton from "@/components/CheckoutButton";
 async function EventDetails({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
 
-  const { data: event } = await supabase
+  const { data: event, error: eventError } = await supabase
     .from("events")
-    .select("*")
+    .select("id, title, image_url, starts_at, venue, description, ticket_price, vote_price, voting_ends_at")
     .eq("id", id)
     .eq("status", "published")
     .maybeSingle();
 
+  if (eventError) {
+    console.error("Could not load public event", eventError.message);
+    return <p role="alert" className="rounded-xl bg-zinc-900 p-5 text-red-300">This event is temporarily unavailable. Please try again shortly.</p>;
+  }
   if (!event) notFound();
 
-  const { data: contestants } = await supabase
+  const { data: contestants, error: contestantsError } = await supabase
     .from("contestants")
     .select("id, name, photo_url, vote_total")
     .eq("event_id", id)
@@ -66,7 +70,9 @@ async function EventDetails({ params }: { params: Promise<{ id: string }> }) {
         </Link>
       </div>
 
-      {ranked.length > 0 && (
+      {contestantsError ? (
+        <p role="alert" className="mt-10 rounded-xl bg-zinc-900 p-5 text-red-300">Contestant profiles are temporarily unavailable.</p>
+      ) : ranked.length > 0 ? (
         <section className="mt-12">
           <div className="flex items-center gap-3">
             <h2 className="text-2xl font-semibold">Contestants</h2>
@@ -78,9 +84,15 @@ async function EventDetails({ params }: { params: Promise<{ id: string }> }) {
           </div>
           <ul className="mt-4 space-y-3">
             {ranked.map((c, i) => (
-              <li key={c.id} className="flex items-center gap-4 rounded-xl bg-zinc-900 p-4">
+              <li key={c.id} className="flex flex-wrap items-center gap-3 rounded-xl bg-zinc-900 p-4 sm:flex-nowrap sm:gap-4">
                 <span className="w-6 text-zinc-500">{i + 1}</span>
-                <span className="flex-1 font-medium">{c.name}</span>
+                {c.photo_url ? (
+                  // Public Supabase Storage URLs are used for contestant portraits.
+                  <img src={c.photo_url} alt="" className="h-12 w-12 rounded-full object-cover" />
+                ) : (
+                  <span aria-hidden="true" className="grid h-12 w-12 place-items-center rounded-full bg-zinc-800 text-lg font-semibold text-zinc-400">{c.name.charAt(0)}</span>
+                )}
+                <span className="min-w-28 flex-1 font-medium">{c.name}</span>
                 <span className="text-zinc-400">{Number(c.vote_total ?? 0)} votes</span>
                 {votingOpen && (
                   <CheckoutButton
@@ -97,6 +109,8 @@ async function EventDetails({ params }: { params: Promise<{ id: string }> }) {
             ))}
           </ul>
         </section>
+      ) : (
+        <p className="mt-10 rounded-xl bg-zinc-900 p-5 text-zinc-400">Contestant profiles will appear after the organizer approves entries.</p>
       )}
     </>
   );

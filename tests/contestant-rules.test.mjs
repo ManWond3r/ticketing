@@ -9,7 +9,7 @@ const javascript = ts.transpileModule(source, {
 }).outputText;
 const rules = await import(`data:text/javascript;base64,${Buffer.from(javascript).toString("base64")}`);
 const { matchesImageSignature, nextContestantCode, normalisePhone, supportedImageExtension } = rules;
-const { matchesConfirmedPayment } = await import(
+const { isVotingOpen, matchesConfirmedPayment } = await import(
   `data:text/javascript;base64,${Buffer.from(
     ts.transpileModule(
       await readFile(new URL("../lib/payment-rules.ts", import.meta.url), "utf8"),
@@ -75,4 +75,12 @@ test("payment callback matching requires the saved request, amount, phone and re
   assert.equal(matchesConfirmedPayment({ ...payment, callbackAmount: 249 }), false);
   assert.equal(matchesConfirmedPayment({ ...payment, callbackPhone: "254712345679" }), false);
   assert.equal(matchesConfirmedPayment({ ...payment, receipt: "" }), false);
+});
+
+test("voting closes at the deadline and treats invalid dates as closed", () => {
+  const now = Date.parse("2026-06-01T12:00:00Z");
+  assert.equal(isVotingOpen("2026-06-01T12:00:01Z", now), true);
+  assert.equal(isVotingOpen("2026-06-01T12:00:00Z", now), false);
+  assert.equal(isVotingOpen("not-a-date", now), false);
+  assert.equal(isVotingOpen(null, now), false);
 });
