@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
-import { getAdminUser } from "@/lib/supabase-server";
+import { getWorkspaceContext } from "@/lib/supabase-server";
 import {
   matchesImageSignature,
   normalisePhone,
@@ -11,14 +11,14 @@ import {
 const fail = (error: string, status = 400) => NextResponse.json({ error }, { status });
 
 // Read codes in bounded pages so large events are not truncated by the API limit.
-async function nextCode(eventId: string) {
+async function nextCode(eventId: string, client: typeof supabaseAdmin) {
   const codes: (string | null)[] = [];
   const pageSize = 100;
   let offset = 0;
   let total: number | null = null;
 
   while (total === null || offset < total) {
-    const { data, count, error } = await supabaseAdmin
+    const { data, count, error } = await client
       .from("contestants")
       .select("code", { count: "exact" })
       .eq("event_id", eventId)
@@ -36,7 +36,10 @@ async function nextCode(eventId: string) {
 }
 
 async function uploadPhoto(
-  photo: FormDataEntryValue | null
+  photo: FormDataEntryValue | null,
+  client: typeof supabaseAdmin,
+  eventId: string,
+  diagnostics: { role: string; eventId: string; userId: string }
 ): Promise<{ url: string | null; path: string | null } | { error: string }> {
   if (!(photo instanceof File) || photo.size === 0) return { url: null, path: null };
   const ext = supportedImageExtension(photo.type);
@@ -46,15 +49,23 @@ async function uploadPhoto(
   if (!matchesImageSignature(photo.type, bytes)) {
     return { error: "The uploaded file is not a valid JPEG, PNG, or WebP image" };
   }
-  const path = `contestants/${crypto.randomUUID()}.${ext}`;
-  const { error } = await supabaseAdmin.storage
+  const path = `events/${eventId}/contestants/${crypto.randomUUID()}.${ext}`;
+  const { error } = await client.storage
     .from("images")
     .upload(path, bytes, { contentType: photo.type });
-  if (error) return { error: "Photo upload failed. Check the image storage configuration and try again." };
-  return { url: supabaseAdmin.storage.from("images").getPublicUrl(path).data.publicUrl, path };
+  if (error) {
+    console.error("Contestant photo upload failed", {
+      ...diagnostics,
+      code: "code" in error ? error.code : null,
+      status: error.statusCode ?? error.status ?? null,
+      message: error.message,
+    });
+    return { error: "Photo upload failed. Check the image storage configuration and try again." };
+  }
+  return { url: client.storage.from("images").getPublicUrl(path).data.publicUrl, path };
 }
 
-async function removeStoredContestantPhoto(publicUrl: string) {
+async function removeStoredContestantPhoto(publicUrl: string, client: typeof supabaseAdmin) {
   const storagePrefix = "/storage/v1/object/public/images/";
   let path: string;
   try {
@@ -65,9 +76,16 @@ async function removeStoredContestantPhoto(publicUrl: string) {
   } catch {
     return;
   }
-  if (!path.startsWith("contestants/") || path.split("/").includes("..")) return;
+  const parts = path.split("/");
+  const isLegacyPath = parts.length === 2 && parts[0] === "contestants";
+  const isEventScopedPath =
+    parts.length === 4 &&
+    parts[0] === "events" &&
+    Boolean(parts[1]) &&
+    parts[2] === "contestants";
+  if ((!isLegacyPath && !isEventScopedPath) || parts.includes("..")) return;
   try {
-    const { error } = await supabaseAdmin.storage.from("images").remove([path]);
+    const { error } = await client.storage.from("images").remove([path]);
     if (error) console.error("Could not remove replaced contestant photo");
   } catch {
     console.error("Could not remove replaced contestant photo");
@@ -76,30 +94,43 @@ async function removeStoredContestantPhoto(publicUrl: string) {
 
 // Add a contestant (approved straight away) or edit one
 export async function POST(req: Request) {
-  if (!(await getAdminUser())) return fail("Not allowed", 401);
+  const context = await getWorkspaceContext();
+  if (!context) return fail("Not allowed", 401);
+  const client = context.role === "admin" ? supabaseAdmin : context.supabase;
   const form = await req.formData().catch(() => null);
   if (!form) return fail("Invalid request");
 
   const id = String(form.get("id") ?? "");
   const eventId = String(form.get("event_id") ?? "");
   const name = String(form.get("name") ?? "").trim();
+  const diagnostics = { role: context.role, eventId, userId: context.user.id };
   if (name.length < 2 || name.length > 60) return fail("Enter a name (2 to 60 characters)");
   let previousPhotoUrl: string | null = null;
 
   if (id) {
-    const { data: existing, error } = await supabaseAdmin
+    const { data: existing, error } = await client
       .from("contestants")
       .select("id, photo_url, event_id, phone")
       .eq("id", id)
       .maybeSingle();
     if (error) return fail("Could not load contestant. Try again.", 500);
     if (!existing) return fail("Contestant not found", 404);
+    if (context.role === "organizer") {
+      const { data: ownedEvent, error: ownershipError } = await context.supabase
+        .from("events")
+        .select("id")
+        .eq("id", existing.event_id)
+        .eq("organizer_id", context.user.id)
+        .maybeSingle();
+      if (ownershipError) return fail("Could not verify event ownership. Try again.", 500);
+      if (!ownedEvent) return fail("Contestant not found", 404);
+    }
     previousPhotoUrl = existing.photo_url;
 
     const phone = normalisePhone(String(form.get("phone") ?? ""));
     if (!phone) return fail("Enter a valid Safaricom number, e.g. 0712345678");
     if (phone !== existing.phone) {
-      const { count, error: duplicateError } = await supabaseAdmin
+      const { count, error: duplicateError } = await client
         .from("contestants")
         .select("id", { count: "exact", head: true })
         .eq("event_id", existing.event_id)
@@ -109,7 +140,7 @@ export async function POST(req: Request) {
       if (count) return fail("This number is already registered for this event", 409);
     }
 
-    const { data: categories, error: categoryError } = await supabaseAdmin
+    const { data: categories, error: categoryError } = await client
       .from("contest_categories")
       .select("id")
       .eq("event_id", existing.event_id);
@@ -119,7 +150,9 @@ export async function POST(req: Request) {
       return fail("Choose a category for this event");
     }
 
-    const photo = await uploadPhoto(form.get("photo"));
+    const uploadDiagnostics = { ...diagnostics, eventId: existing.event_id };
+    console.info("Contestant photo upload context", uploadDiagnostics);
+    const photo = await uploadPhoto(form.get("photo"), client, existing.event_id, uploadDiagnostics);
     if ("error" in photo) return fail(photo.error, 400);
     const fields: Record<string, unknown> = {
       name,
@@ -130,17 +163,18 @@ export async function POST(req: Request) {
     const cleanupNewPhoto = async () => {
       if (!photo.path) return;
       try {
-        const { error: cleanupError } = await supabaseAdmin.storage.from("images").remove([photo.path]);
+        const { error: cleanupError } = await client.storage.from("images").remove([photo.path]);
         if (cleanupError) console.error("Could not clean up uploaded contestant photo");
       } catch {
         console.error("Could not clean up uploaded contestant photo");
       }
     };
 
-    const { data: updated, error: updateError } = await supabaseAdmin
+    const { data: updated, error: updateError } = await client
       .from("contestants")
       .update(fields)
       .eq("id", id)
+      .eq("event_id", existing.event_id)
       .select("id")
       .maybeSingle();
     if (updateError) {
@@ -151,25 +185,27 @@ export async function POST(req: Request) {
       await cleanupNewPhoto();
       return fail("Contestant not found", 404);
     }
-    if (photo.path && previousPhotoUrl) await removeStoredContestantPhoto(previousPhotoUrl);
+    if (photo.path && previousPhotoUrl) await removeStoredContestantPhoto(previousPhotoUrl, client);
     return NextResponse.json({ ok: true });
   } else {
     if (!eventId) return fail("Choose an event");
-    const { data: event, error } = await supabaseAdmin
+    let eventQuery = client
       .from("events")
       .select("id")
-      .eq("id", eventId)
-      .maybeSingle();
+      .eq("id", eventId);
+    if (context.role === "organizer") eventQuery = eventQuery.eq("organizer_id", context.user.id);
+    const { data: event, error } = await eventQuery.maybeSingle();
     if (error) return fail("Could not load event. Try again.", 500);
     if (!event) return fail("Choose a valid event");
   }
 
-  const photo = await uploadPhoto(form.get("photo"));
+  console.info("Contestant photo upload context", diagnostics);
+  const photo = await uploadPhoto(form.get("photo"), client, eventId, diagnostics);
   if ("error" in photo) return fail(photo.error, 400);
   const cleanupNewPhoto = async () => {
     if (!photo.path) return;
     try {
-      const { error } = await supabaseAdmin.storage.from("images").remove([photo.path]);
+      const { error } = await client.storage.from("images").remove([photo.path]);
       if (error) console.error("Could not clean up uploaded contestant photo");
     } catch {
       console.error("Could not clean up uploaded contestant photo");
@@ -177,12 +213,12 @@ export async function POST(req: Request) {
   };
 
   try {
-    const { error } = await supabaseAdmin.from("contestants").insert({
+    const { error } = await client.from("contestants").insert({
       event_id: eventId,
       name,
       photo_url: photo.url,
       status: "approved",
-      code: await nextCode(eventId),
+      code: await nextCode(eventId, client),
     });
     if (error) {
       await cleanupNewPhoto();
@@ -197,23 +233,36 @@ export async function POST(req: Request) {
 
 // Approve a pending entry and give it a code
 export async function PATCH(req: Request) {
-  if (!(await getAdminUser())) return fail("Not allowed", 401);
+  const context = await getWorkspaceContext();
+  if (!context) return fail("Not allowed", 401);
+  const client = context.role === "admin" ? supabaseAdmin : context.supabase;
   const body = await req.json().catch(() => null);
   if (!body || typeof body.id !== "string" || !body.id.trim()) return fail("Missing id");
 
-  const { data: c, error: lookupError } = await supabaseAdmin
+  const { data: c, error: lookupError } = await client
     .from("contestants")
     .select("id, event_id, code")
     .eq("id", body.id.trim())
     .maybeSingle();
   if (lookupError) return fail("Could not load contestant. Try again.", 500);
   if (!c) return fail("Not found", 404);
+  if (context.role === "organizer") {
+    const { data: ownedEvent, error: ownershipError } = await context.supabase
+      .from("events")
+      .select("id")
+      .eq("id", c.event_id)
+      .eq("organizer_id", context.user.id)
+      .maybeSingle();
+    if (ownershipError) return fail("Could not verify event ownership. Try again.", 500);
+    if (!ownedEvent) return fail("Not found", 404);
+  }
 
   try {
-    const { data: updated, error } = await supabaseAdmin
+    const { data: updated, error } = await client
       .from("contestants")
-      .update({ status: "approved", code: c.code ?? (await nextCode(c.event_id)) })
+      .update({ status: "approved", code: c.code ?? (await nextCode(c.event_id, client)) })
       .eq("id", c.id)
+      .eq("event_id", c.event_id)
       .select("id")
       .maybeSingle();
     if (error) return fail("Could not approve contestant. Try again.", 500);
@@ -225,29 +274,42 @@ export async function PATCH(req: Request) {
 }
 
 export async function DELETE(req: Request) {
-  if (!(await getAdminUser())) return fail("Not allowed", 401);
+  const context = await getWorkspaceContext();
+  if (!context) return fail("Not allowed", 401);
+  const client = context.role === "admin" ? supabaseAdmin : context.supabase;
   const id = new URL(req.url).searchParams.get("id");
   if (!id) return fail("Missing id");
 
-  const { data: contestant, error: lookupError } = await supabaseAdmin
+  const { data: contestant, error: lookupError } = await client
     .from("contestants")
-    .select("id, vote_total, photo_url")
+    .select("id, event_id, vote_total, photo_url")
     .eq("id", id)
     .maybeSingle();
   if (lookupError) return fail("Could not verify contestant. Try again.", 500);
   if (!contestant) return fail("Contestant not found", 404);
+  if (context.role === "organizer") {
+    const { data: ownedEvent, error: ownershipError } = await context.supabase
+      .from("events")
+      .select("id")
+      .eq("id", contestant.event_id)
+      .eq("organizer_id", context.user.id)
+      .maybeSingle();
+    if (ownershipError) return fail("Could not verify event ownership. Try again.", 500);
+    if (!ownedEvent) return fail("Contestant not found", 404);
+  }
   if (Number(contestant.vote_total ?? 0) > 0) {
     return fail("Contestants with votes cannot be deleted. Change their status instead.", 409);
   }
 
-  const { data: deleted, error } = await supabaseAdmin
+  const { data: deleted, error } = await client
     .from("contestants")
     .delete()
     .eq("id", id)
+    .eq("event_id", contestant.event_id)
     .select("id")
     .maybeSingle();
   if (error) return fail("Could not delete. A contestant who has votes cannot be removed.", 409);
   if (!deleted) return fail("Contestant not found", 404);
-  if (contestant.photo_url) await removeStoredContestantPhoto(contestant.photo_url);
+  if (contestant.photo_url) await removeStoredContestantPhoto(contestant.photo_url, client);
   return NextResponse.json({ ok: true });
 }

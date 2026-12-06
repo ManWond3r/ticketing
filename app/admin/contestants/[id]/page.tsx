@@ -1,13 +1,14 @@
 import { Suspense } from "react";
 import { notFound } from "next/navigation";
 import { supabaseAdmin } from "@/lib/supabase-admin";
-import { requireAdmin } from "@/lib/supabase-server";
+import { requireAdminOrOrganizer } from "@/lib/supabase-server";
 import AdminContestantForm from "@/components/AdminContestantForm";
 
 async function EditContestant({ params }: { params: Promise<{ id: string }> }) {
-  await requireAdmin();
+  const context = await requireAdminOrOrganizer();
+  const client = context.role === "admin" ? supabaseAdmin : context.supabase;
   const { id } = await params;
-  const { data: c, error } = await supabaseAdmin
+  const { data: c, error } = await client
     .from("contestants")
     .select("id, name, photo_url, phone, event_id, category_id")
     .eq("id", id)
@@ -17,7 +18,16 @@ async function EditContestant({ params }: { params: Promise<{ id: string }> }) {
     return <p role="alert" className="text-red-300">Contestant details could not be loaded. Please try again.</p>;
   }
   if (!c) notFound();
-  const { data: categories, error: categoriesError } = await supabaseAdmin
+  if (context.role === "organizer") {
+    const { data: ownedEvent } = await context.supabase
+      .from("events")
+      .select("id")
+      .eq("id", c.event_id)
+      .eq("organizer_id", context.user.id)
+      .maybeSingle();
+    if (!ownedEvent) notFound();
+  }
+  const { data: categories, error: categoriesError } = await client
     .from("contest_categories")
     .select("id, name")
     .eq("event_id", c.event_id)

@@ -1,20 +1,23 @@
 import { Suspense } from "react";
 import { notFound } from "next/navigation";
 import { supabaseAdmin } from "@/lib/supabase-admin";
-import { requireAdmin } from "@/lib/supabase-server";
+import { requireAdminOrOrganizer } from "@/lib/supabase-server";
 import AdminEventForm from "@/components/AdminEventForm";
 import AdminCategoryManager from "@/components/AdminCategoryManager";
 
 async function EditEvent({ params }: { params: Promise<{ id: string }> }) {
-  await requireAdmin();
+  const context = await requireAdminOrOrganizer();
   const { id } = await params;
-  const { data: event, error } = await supabaseAdmin.from("events").select("*").eq("id", id).maybeSingle();
+  const client = context.role === "admin" ? supabaseAdmin : context.supabase;
+  let eventQuery = client.from("events").select("*").eq("id", id);
+  if (context.role === "organizer") eventQuery = eventQuery.eq("organizer_id", context.user.id);
+  const { data: event, error } = await eventQuery.maybeSingle();
   if (error) {
     console.error("Could not load event for editing", error.message);
     return <p role="alert" className="text-red-300">Event details could not be loaded. Please try again.</p>;
   }
   if (!event) notFound();
-  const { data: categories, error: categoryError } = await supabaseAdmin
+  const { data: categories, error: categoryError } = await client
     .from("contest_categories")
     .select("id, name")
     .eq("event_id", id)

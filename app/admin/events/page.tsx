@@ -1,15 +1,17 @@
 import { Suspense } from "react";
 import Link from "next/link";
 import { supabaseAdmin } from "@/lib/supabase-admin";
-import { requireAdmin } from "@/lib/supabase-server";
+import { requireAdminOrOrganizer } from "@/lib/supabase-server";
 import DeleteEventButton from "@/components/DeleteEventButton";
 
 async function EventsTable() {
-  await requireAdmin();
-  const { data: events, error } = await supabaseAdmin
+  const context = await requireAdminOrOrganizer();
+  let query = (context.role === "admin" ? supabaseAdmin : context.supabase)
     .from("events")
     .select("id, title, status, starts_at, venue")
     .order("starts_at", { ascending: false });
+  if (context.role === "organizer") query = query.eq("organizer_id", context.user.id);
+  const { data: events, error } = await query;
 
   if (error) {
     console.error("Could not load admin events", error.message);

@@ -20,13 +20,18 @@ export default function LoginPage() {
     event.preventDefault();
     setError("");
     setBusy(true);
-    const { error } = await supabase.auth.signInWithPassword({ email, password });
-    if (error) {
-      setError("Wrong email or password");
+    try {
+      const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+      if (error || !data.user) {
+        setError("Wrong email or password");
+        return;
+      }
+      router.replace("/dashboard");
+    } catch {
+      setError("Could not sign in. Check your connection and try again.");
+    } finally {
       setBusy(false);
-      return;
     }
-    router.push("/admin");
   }
 
   const input =

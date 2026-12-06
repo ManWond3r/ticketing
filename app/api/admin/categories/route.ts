@@ -1,11 +1,13 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
-import { getAdminUser } from "@/lib/supabase-server";
+import { getWorkspaceContext } from "@/lib/supabase-server";
 
 const fail = (error: string, status = 400) => NextResponse.json({ error }, { status });
 
 export async function POST(req: Request) {
-  if (!(await getAdminUser())) return fail("Not allowed", 401);
+  const context = await getWorkspaceContext();
+  if (!context) return fail("Not allowed", 401);
+  const client = context.role === "admin" ? supabaseAdmin : context.supabase;
   const body = await req.json().catch(() => null);
   if (!body || typeof body !== "object" || Array.isArray(body)) return fail("Invalid request");
 
@@ -15,16 +17,17 @@ export async function POST(req: Request) {
   if (!eventId) return fail("Event is required");
   if (name.length < 2 || name.length > 60) return fail("Category name must be 2 to 60 characters");
 
-  const { data: event, error: eventError } = await supabaseAdmin
+  let eventQuery = client
     .from("events")
     .select("id")
-    .eq("id", eventId)
-    .maybeSingle();
+    .eq("id", eventId);
+  if (context.role === "organizer") eventQuery = eventQuery.eq("organizer_id", context.user.id);
+  const { data: event, error: eventError } = await eventQuery.maybeSingle();
   if (eventError) return fail("Could not verify the event. Try again.", 500);
   if (!event) return fail("Event not found", 404);
 
   if (categoryId) {
-    const { data: category, error: categoryError } = await supabaseAdmin
+    const { data: category, error: categoryError } = await client
       .from("contest_categories")
       .select("id")
       .eq("id", categoryId)
@@ -33,7 +36,7 @@ export async function POST(req: Request) {
     if (categoryError) return fail("Could not load category. Try again.", 500);
     if (!category) return fail("Category not found for this event", 404);
 
-    const { data: updated, error } = await supabaseAdmin
+    const { data: updated, error } = await client
       .from("contest_categories")
       .update({ name })
       .eq("id", category.id)
@@ -45,7 +48,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: true });
   }
 
-  const { data: last, error: orderError } = await supabaseAdmin
+  const { data: last, error: orderError } = await client
     .from("contest_categories")
     .select("sort_order")
     .eq("event_id", event.id)
@@ -54,7 +57,7 @@ export async function POST(req: Request) {
     .maybeSingle();
   if (orderError) return fail("Could not prepare category order. Try again.", 500);
 
-  const { error: insertError } = await supabaseAdmin.from("contest_categories").insert({
+  const { error: insertError } = await client.from("contest_categories").insert({
     event_id: event.id,
     name,
     sort_order: Number(last?.sort_order ?? 0) + 1,

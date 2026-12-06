@@ -1,9 +1,9 @@
 import { Suspense } from "react";
-import { requireAdmin } from "@/lib/supabase-server";
+import { requireAdminOrOrganizer } from "@/lib/supabase-server";
 import AdminEventForm from "@/components/AdminEventForm";
 
 async function NewEvent() {
-  await requireAdmin();
+  await requireAdminOrOrganizer();
   return (
     <>
       <h1 className="mb-6 text-3xl font-bold">New event</h1>

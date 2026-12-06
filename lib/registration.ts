@@ -106,7 +106,7 @@ export async function registerContestant(req: Request) {
 
   const bytes = Buffer.from(await photoInput.arrayBuffer());
   if (!matchesImageSignature(photoInput.type, bytes)) return fail("The uploaded file is not a valid image");
-  const photoPath = `contestants/${crypto.randomUUID()}.${extension}`;
+  const photoPath = `events/${event.id}/contestants/${crypto.randomUUID()}.${extension}`;
   const { error: uploadError } = await supabaseAdmin.storage
     .from("images")
     .upload(photoPath, bytes, { contentType: photoInput.type });

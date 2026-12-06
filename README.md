@@ -19,6 +19,112 @@ Set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` for browser-s
 
 The current app expects its existing `events`, `contest_categories`, `contestants`, `transactions`, and `tickets` tables, the public `images` Storage bucket, and the `fulfil_transaction` RPC. There is no checked-in schema or database function definition. Obtain the deployed schema and function definition before applying migrations or relying on database guarantees.
 
+The email configured by `ADMIN_EMAIL` remains the full-access administrator. Other authenticated Supabase users use the organizer workspace and can manage only events whose `organizer_id` is their auth user ID. Organizer data requests use the user's cookie-authenticated Supabase client so existing RLS policies remain active. The deployed RLS policies must allow organizers to read and manage their own events and the related contestants, categories, transactions, and tickets; those policies are not defined in this repository and must be verified in the deployed project.
+
+The following four policies were applied and tested in the deployed Supabase project. They permit authenticated organizers to insert and delete contestant photos and event posters only in folders belonging to their events. Each policy is guarded by its name in `pg_policies`; the block is safe to run if any or all policies already exist and leaves existing definitions unchanged. This is documentation only and is not executed by the application or build.
+
+```sql
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_policies
+    WHERE schemaname = 'storage'
+      AND tablename = 'objects'
+      AND policyname = 'Organizers upload photos for their own events'
+  ) THEN
+    CREATE POLICY "Organizers upload photos for their own events"
+    ON storage.objects
+    FOR INSERT
+    TO authenticated
+    WITH CHECK (
+      bucket_id = 'images'
+      AND (storage.foldername(name))[1] = 'events'
+      AND (storage.foldername(name))[3] = 'contestants'
+      AND EXISTS (
+        SELECT 1
+        FROM public.events
+        WHERE events.id::text = (storage.foldername(name))[2]
+          AND events.organizer_id = auth.uid()
+      )
+    );
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_policies
+    WHERE schemaname = 'storage'
+      AND tablename = 'objects'
+      AND policyname = 'Organizers delete photos for their own events'
+  ) THEN
+    CREATE POLICY "Organizers delete photos for their own events"
+    ON storage.objects
+    FOR DELETE
+    TO authenticated
+    USING (
+      bucket_id = 'images'
+      AND (storage.foldername(name))[1] = 'events'
+      AND (storage.foldername(name))[3] = 'contestants'
+      AND EXISTS (
+        SELECT 1
+        FROM public.events
+        WHERE events.id::text = (storage.foldername(name))[2]
+          AND events.organizer_id = auth.uid()
+      )
+    );
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_policies
+    WHERE schemaname = 'storage'
+      AND tablename = 'objects'
+      AND policyname = 'Organizers upload posters for their own events'
+  ) THEN
+    CREATE POLICY "Organizers upload posters for their own events"
+    ON storage.objects
+    FOR INSERT
+    TO authenticated
+    WITH CHECK (
+      bucket_id = 'images'
+      AND (storage.foldername(name))[1] = 'events'
+      AND (storage.foldername(name))[3] = 'poster'
+      AND EXISTS (
+        SELECT 1
+        FROM public.events
+        WHERE events.id::text = (storage.foldername(name))[2]
+          AND events.organizer_id = auth.uid()
+      )
+    );
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_policies
+    WHERE schemaname = 'storage'
+      AND tablename = 'objects'
+      AND policyname = 'Organizers delete posters for their own events'
+  ) THEN
+    CREATE POLICY "Organizers delete posters for their own events"
+    ON storage.objects
+    FOR DELETE
+    TO authenticated
+    USING (
+      bucket_id = 'images'
+      AND (storage.foldername(name))[1] = 'events'
+      AND (storage.foldername(name))[3] = 'poster'
+      AND EXISTS (
+        SELECT 1
+        FROM public.events
+        WHERE events.id::text = (storage.foldername(name))[2]
+          AND events.organizer_id = auth.uid()
+      )
+    );
+  END IF;
+END
+$$;
+```
+
 ## Daraja sandbox
 
 1. Create or sign in to an account at the [Safaricom Daraja developer portal](https://developer.safaricom.co.ke/).

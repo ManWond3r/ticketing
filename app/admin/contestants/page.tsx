@@ -1,17 +1,33 @@
 import { Suspense } from "react";
 import Link from "next/link";
 import { supabaseAdmin } from "@/lib/supabase-admin";
-import { requireAdmin } from "@/lib/supabase-server";
+import { ownedEventIds, requireAdminOrOrganizer } from "@/lib/supabase-server";
 import ContestantActions from "@/components/ContestantActions";
 
 async function ContestantsTable() {
-  await requireAdmin();
+  const context = await requireAdminOrOrganizer();
+  const client = context.role === "admin" ? supabaseAdmin : context.supabase;
+  const owned = await ownedEventIds(context);
+  if (owned.error) {
+    console.error("Could not load contestant event scope", owned.error.message);
+    return <p role="alert" className="text-red-300">Contestant records could not be loaded. Please refresh and try again.</p>;
+  }
   const [{ data, error }, { data: events, error: eventsError }] = await Promise.all([
-    supabaseAdmin
-      .from("contestants")
-      .select("id, name, code, status, vote_total, photo_url, event_id")
-      .order("created_at", { ascending: false }),
-    supabaseAdmin.from("events").select("id, title"),
+    owned.ids?.length === 0
+      ? Promise.resolve({ data: [], error: null })
+      : (() => {
+        let query = client
+          .from("contestants")
+          .select("id, name, code, status, vote_total, photo_url, event_id")
+          .order("created_at", { ascending: false });
+        if (owned.ids) query = query.in("event_id", owned.ids);
+        return query;
+      })(),
+    (() => {
+      let query = client.from("events").select("id, title");
+      if (owned.ids) query = query.in("id", owned.ids);
+      return query;
+    })(),
   ]);
   if (error || eventsError) {
     console.error("Could not load admin contestants", error?.message, eventsError?.message);

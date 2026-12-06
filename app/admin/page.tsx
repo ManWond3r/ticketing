@@ -1,18 +1,26 @@
 import { Suspense } from "react";
+import { redirect } from "next/navigation";
 import { supabaseAdmin } from "@/lib/supabase-admin";
-import { requireAdmin } from "@/lib/supabase-server";
+import { ownedEventIds, requireAdminOrOrganizer } from "@/lib/supabase-server";
 
-async function sumPaginated(table: "contestants" | "transactions", column: "vote_total" | "amount") {
+async function sumPaginated(
+  client: typeof supabaseAdmin,
+  table: "contestants" | "transactions",
+  column: "vote_total" | "amount",
+  eventIds: string[] | null
+) {
+  if (eventIds && !eventIds.length) return { total: 0, error: null };
   const pageSize = 1000;
   let offset = 0;
   let total = 0;
   while (true) {
-    let query = supabaseAdmin
+    let query = client
       .from(table)
       .select(column)
       .order("id", { ascending: true })
       .range(offset, offset + pageSize - 1);
     if (table === "transactions") query = query.eq("status", "completed");
+    if (eventIds) query = query.in("event_id", eventIds);
     const { data, error } = await query;
     if (error) return { total: 0, error };
     for (const row of data ?? []) {
@@ -27,13 +35,27 @@ async function sumPaginated(table: "contestants" | "transactions", column: "vote
 }
 
 async function Stats() {
-  await requireAdmin();
+  const context = await requireAdminOrOrganizer();
+  if (context.role === "organizer") redirect("/organizer");
+  const client = context.role === "admin" ? supabaseAdmin : context.supabase;
+  const owned = await ownedEventIds(context);
+  if (owned.error) {
+    console.error("Could not load dashboard event scope", owned.error.message);
+    return <p role="alert" className="text-red-300">Dashboard data could not be loaded. Please refresh and try again.</p>;
+  }
+  const eventIds = owned.ids;
 
   const [events, tickets, votes, revenue] = await Promise.all([
-    supabaseAdmin.from("events").select("id", { count: "exact", head: true }),
-    supabaseAdmin.from("tickets").select("id", { count: "exact", head: true }),
-    sumPaginated("contestants", "vote_total"),
-    sumPaginated("transactions", "amount"),
+    context.role === "admin"
+      ? client.from("events").select("id", { count: "exact", head: true })
+      : client.from("events").select("id", { count: "exact", head: true }).eq("organizer_id", context.user.id),
+    eventIds?.length === 0
+      ? Promise.resolve({ count: 0, error: null })
+      : eventIds
+        ? client.from("tickets").select("id", { count: "exact", head: true }).in("event_id", eventIds)
+        : client.from("tickets").select("id", { count: "exact", head: true }),
+    sumPaginated(client, "contestants", "vote_total", eventIds),
+    sumPaginated(client, "transactions", "amount", eventIds),
   ]);
 
   if (events.error || tickets.error || votes.error || revenue.error) {

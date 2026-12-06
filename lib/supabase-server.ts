@@ -2,11 +2,18 @@ import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
 import { connection } from "next/server";
 import { redirect } from "next/navigation";
+import type { User } from "@supabase/supabase-js";
+import { workspaceRoleForEmail, type WorkspaceRole } from "@/lib/auth-rules";
 
-export async function getAdminUser() {
-  await connection(); // wait for a real request, never prerender admin pages
+export type WorkspaceContext = {
+  user: User;
+  role: WorkspaceRole;
+  supabase: Awaited<ReturnType<typeof createWorkspaceSupabaseClient>>;
+};
+
+async function createWorkspaceSupabaseClient() {
   const cookieStore = await cookies();
-  const supabase = createServerClient(
+  return createServerClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
     {
@@ -18,12 +25,40 @@ export async function getAdminUser() {
       },
     }
   );
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+}
+
+export async function getWorkspaceContext(): Promise<WorkspaceContext | null> {
+  await connection();
+  const supabase = await createWorkspaceSupabaseClient();
+  const { data: { user }, error } = await supabase.auth.getUser();
+  if (error || !user) return null;
+  return {
+    user,
+    role: workspaceRoleForEmail(user.email, process.env.ADMIN_EMAIL),
+    supabase,
+  };
+}
+
+export async function requireWorkspaceContext() {
+  const context = await getWorkspaceContext();
+  if (!context) redirect("/login");
+  return context;
+}
+
+export async function ownedEventIds(context: WorkspaceContext) {
+  if (context.role === "admin") return { ids: null as string[] | null, error: null };
+  const { data, error } = await context.supabase
+    .from("events")
+    .select("id")
+    .eq("organizer_id", context.user.id);
+  return { ids: (data ?? []).map((event) => event.id as string), error };
+}
+
+export async function getAdminUser() {
+  const context = await getWorkspaceContext();
   const admin = process.env.ADMIN_EMAIL?.trim().toLowerCase();
-  if (!user || !admin || user.email?.toLowerCase() !== admin) return null;
-  return user;
+  if (!context || !admin || context.user.email?.toLowerCase() !== admin) return null;
+  return context.user;
 }
 
 // Call this at the top of every admin page and admin API route
@@ -31,4 +66,8 @@ export async function requireAdmin() {
   const user = await getAdminUser();
   if (!user) redirect("/login");
   return user;
+}
+
+export async function requireAdminOrOrganizer() {
+  return requireWorkspaceContext();
 }

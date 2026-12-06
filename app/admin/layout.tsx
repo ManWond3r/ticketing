@@ -1,13 +1,24 @@
+import { Suspense } from "react";
 import Link from "next/link";
+import { requireAdminOrOrganizer } from "@/lib/supabase-server";
 
-const links = [
+const adminLinks = [
   { href: "/admin", label: "Dashboard" },
   { href: "/admin/events", label: "Events" },
   { href: "/admin/contestants", label: "Contestants" },
   { href: "/admin/payments", label: "Payments" },
 ];
 
-export default function AdminLayout({ children }: { children: React.ReactNode }) {
+async function AdminWorkspaceLayout({ children }: { children: React.ReactNode }) {
+  const context = await requireAdminOrOrganizer();
+  const links = context.role === "admin"
+    ? adminLinks
+    : [
+      { href: "/organizer", label: "Dashboard" },
+      { href: "/admin/events", label: "My events" },
+      { href: "/admin/contestants", label: "My contestants" },
+      { href: "/admin/payments", label: "My payments" },
+    ];
   return (
     <div className="mx-auto max-w-6xl px-4 py-8">
       <nav className="mb-8 flex flex-wrap gap-5 border-b border-zinc-800 pb-4 text-sm text-zinc-300">
@@ -19,5 +30,13 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
       </nav>
       {children}
     </div>
+  );
+}
+
+export default function AdminLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <Suspense fallback={<p className="mx-auto max-w-6xl px-4 py-8 text-zinc-400">Loading workspace...</p>}>
+      <AdminWorkspaceLayout>{children}</AdminWorkspaceLayout>
+    </Suspense>
   );
 }

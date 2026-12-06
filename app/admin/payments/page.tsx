@@ -1,16 +1,32 @@
 import { Suspense } from "react";
 import { supabaseAdmin } from "@/lib/supabase-admin";
-import { requireAdmin } from "@/lib/supabase-server";
+import { ownedEventIds, requireAdminOrOrganizer } from "@/lib/supabase-server";
 
 async function PaymentsTable() {
-  await requireAdmin();
+  const context = await requireAdminOrOrganizer();
+  const client = context.role === "admin" ? supabaseAdmin : context.supabase;
+  const owned = await ownedEventIds(context);
+  if (owned.error) {
+    console.error("Could not load payment event scope", owned.error.message);
+    return <p role="alert" className="mt-6 text-sm text-red-300">Payments could not be loaded. Please try again.</p>;
+  }
   const [{ data: transactions, error }, { data: events, error: eventsError }] = await Promise.all([
-    supabaseAdmin
-      .from("transactions")
-      .select("id, event_id, type, quantity, amount, phone, status, provider_ref, created_at")
-      .order("created_at", { ascending: false })
-      .limit(100),
-    supabaseAdmin.from("events").select("id, title"),
+    owned.ids?.length === 0
+      ? Promise.resolve({ data: [], error: null })
+      : (() => {
+        let query = client
+          .from("transactions")
+          .select("id, event_id, type, quantity, amount, phone, status, provider_ref, created_at")
+          .order("created_at", { ascending: false })
+          .limit(100);
+        if (owned.ids) query = query.in("event_id", owned.ids);
+        return query;
+      })(),
+    (() => {
+      let query = client.from("events").select("id, title");
+      if (owned.ids) query = query.in("id", owned.ids);
+      return query;
+    })(),
   ]);
 
   if (error || eventsError) {
