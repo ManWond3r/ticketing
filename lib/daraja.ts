@@ -8,6 +8,7 @@ type DarajaConfig = {
   shortcode: string;
   passkey: string;
   callbackUrl: string;
+  transactionType: "CustomerPayBillOnline" | "CustomerBuyGoodsOnline";
 };
 
 type StkPushResponse = {
@@ -43,6 +44,7 @@ function getConfig(): DarajaConfig {
   const shortcode = process.env.DARAJA_SHORTCODE?.trim();
   const passkey = process.env.DARAJA_PASSKEY?.trim();
   const callbackUrl = process.env.DARAJA_CALLBACK_URL?.trim();
+  const transactionType = process.env.DARAJA_TRANSACTION_TYPE?.trim() || "CustomerPayBillOnline";
   if (!consumerKey || !consumerSecret || !shortcode || !passkey || !callbackUrl) {
     throw new Error("Daraja credentials and callback URL must be configured on the server");
   }
@@ -53,6 +55,9 @@ function getConfig(): DarajaConfig {
     throw new Error("DARAJA_CALLBACK_URL must be a valid HTTPS URL");
   }
   if (callback.protocol !== "https:") throw new Error("DARAJA_CALLBACK_URL must use HTTPS");
+  if (transactionType !== "CustomerPayBillOnline" && transactionType !== "CustomerBuyGoodsOnline") {
+    throw new Error("DARAJA_TRANSACTION_TYPE must be CustomerPayBillOnline or CustomerBuyGoodsOnline");
+  }
 
   return {
     baseUrl:
@@ -64,6 +69,7 @@ function getConfig(): DarajaConfig {
     shortcode,
     passkey,
     callbackUrl,
+    transactionType,
   };
 }
 
@@ -142,7 +148,7 @@ export async function initiateDarajaStkPush(input: {
         BusinessShortCode: config.shortcode,
         Password: stkPassword(config, timestamp),
         Timestamp: timestamp,
-        TransactionType: "CustomerPayBillOnline",
+        TransactionType: config.transactionType,
         Amount: input.amount,
         PartyA: phone,
         PartyB: config.shortcode,
@@ -163,6 +169,11 @@ export async function initiateDarajaStkPush(input: {
     throw new DarajaInitiationError("Daraja returned an unreadable response", true);
   }
   if (!response.ok || body.ResponseCode !== "0") {
+    console.error("Daraja declined STK Push", {
+      status: response.status,
+      responseCode: body.ResponseCode ?? "unknown",
+      description: body.ResponseDescription ?? "No response description",
+    });
     throw new DarajaInitiationError(
       "Daraja declined the M-Pesa payment request",
       response.status >= 500
