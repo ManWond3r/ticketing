@@ -14,6 +14,8 @@ type DarajaConfig = {
 type StkPushResponse = {
   ResponseCode?: string;
   ResponseDescription?: string;
+  errorCode?: string;
+  errorMessage?: string;
   CheckoutRequestID?: string;
   MerchantRequestID?: string;
   CustomerMessage?: string;
@@ -171,8 +173,9 @@ export async function initiateDarajaStkPush(input: {
   if (!response.ok || body.ResponseCode !== "0") {
     console.error("Daraja declined STK Push", {
       status: response.status,
-      responseCode: body.ResponseCode ?? "unknown",
-      description: body.ResponseDescription ?? "No response description",
+      responseCode: body.ResponseCode ?? body.errorCode ?? "unknown",
+      description:
+        body.ResponseDescription ?? body.errorMessage ?? "No response description",
     });
     throw new DarajaInitiationError(
       "Daraja declined the M-Pesa payment request",
