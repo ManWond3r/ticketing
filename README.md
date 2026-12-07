@@ -6,14 +6,19 @@ CrownHub is an existing Next.js 16 App Router application for pageant events, co
 
 ## Local setup
 
-Use Node.js 22 or newer, then run these commands from the project directory:
+Use Node.js 26 LTS or newer. From the project directory, install dependencies and create your private local environment file:
 
 ```powershell
+node --version
 npm ci
-Copy-Item .env.example .env.local
+if (-not (Test-Path .env.local)) { Copy-Item .env.example .env.local }
 ```
 
-Edit `.env.local` with your Supabase project values and Daraja sandbox credentials. Start the app with:
+Edit `.env.local` with your Supabase project values and Daraja sandbox credentials. For a new Supabase project, run [`supabase/setup.sql`](supabase/setup.sql) in **Supabase Dashboard → SQL Editor** before expecting event data to load. The script creates the app tables, row-level access policies, public `images` bucket, and `fulfil_transaction` function. It is intended for a new/empty project; review it before running against a database containing app tables or live data.
+
+Create the admin and organizer accounts in Supabase **Authentication → Users**. Set `ADMIN_EMAIL` to the admin account's exact email. Organizers need their own authenticated account; their events are scoped to their auth user ID.
+
+Start the app with:
 
 ```powershell
 npm run dev
@@ -25,115 +30,13 @@ Contestants register from an event's registration link. Registration endpoints u
 
 ## Supabase
 
-Set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` for browser-safe reads. Set `SUPABASE_SERVICE_ROLE_KEY` only in the server environment. Never rename the service-role key with a `NEXT_PUBLIC_` prefix or commit real credentials.
+Set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` for browser-safe reads. Set `SUPABASE_SECRET_KEY` only in the server environment for server-side operations. Never add a `NEXT_PUBLIC_` prefix to the secret key or commit real credentials. Legacy `NEXT_PUBLIC_SUPABASE_ANON_KEY` and `SUPABASE_SERVICE_ROLE_KEY` names remain supported for older deployments.
 
-The current app expects its existing `events`, `contest_categories`, `contestants`, `transactions`, and `tickets` tables, the public `images` Storage bucket, and the `fulfil_transaction` RPC. There is no checked-in schema or database function definition. Obtain the deployed schema and function definition before applying migrations or relying on database guarantees.
+The app uses the `events`, `contest_categories`, `contestants`, `transactions`, and `tickets` tables, the public `images` Storage bucket, and the `fulfil_transaction` RPC defined in `supabase/setup.sql`.
 
 The email configured by `ADMIN_EMAIL` is the full-access administrator. Other authenticated Supabase users use the organizer workspace and can create, edit, publish, and manage only events whose `organizer_id` is their auth user ID. They can add and edit contestant categories, review contestants, and inspect payment activity. Event deletion is available when the event has no contestants, categories, payments, or tickets; events with operational records must be set to draft to preserve those records. Organizer data requests use the user's cookie-authenticated Supabase client so existing RLS policies remain active. The deployed RLS policies must allow organizers to read and manage their own events and related records; those policies are not defined in this repository and must be verified in the deployed project.
 
-The following four policies were applied and tested in the deployed Supabase project. They permit authenticated organizers to insert and delete contestant photos and event posters only in folders belonging to their events. Each policy is guarded by its name in `pg_policies`; the block is safe to run if any or all policies already exist and leaves existing definitions unchanged. This is documentation only and is not executed by the application or build.
-
-```sql
-DO $$
-BEGIN
-  IF NOT EXISTS (
-    SELECT 1
-    FROM pg_policies
-    WHERE schemaname = 'storage'
-      AND tablename = 'objects'
-      AND policyname = 'Organizers upload photos for their own events'
-  ) THEN
-    CREATE POLICY "Organizers upload photos for their own events"
-    ON storage.objects
-    FOR INSERT
-    TO authenticated
-    WITH CHECK (
-      bucket_id = 'images'
-      AND (storage.foldername(name))[1] = 'events'
-      AND (storage.foldername(name))[3] = 'contestants'
-      AND EXISTS (
-        SELECT 1
-        FROM public.events
-        WHERE events.id::text = (storage.foldername(name))[2]
-          AND events.organizer_id = auth.uid()
-      )
-    );
-  END IF;
-
-  IF NOT EXISTS (
-    SELECT 1
-    FROM pg_policies
-    WHERE schemaname = 'storage'
-      AND tablename = 'objects'
-      AND policyname = 'Organizers delete photos for their own events'
-  ) THEN
-    CREATE POLICY "Organizers delete photos for their own events"
-    ON storage.objects
-    FOR DELETE
-    TO authenticated
-    USING (
-      bucket_id = 'images'
-      AND (storage.foldername(name))[1] = 'events'
-      AND (storage.foldername(name))[3] = 'contestants'
-      AND EXISTS (
-        SELECT 1
-        FROM public.events
-        WHERE events.id::text = (storage.foldername(name))[2]
-          AND events.organizer_id = auth.uid()
-      )
-    );
-  END IF;
-
-  IF NOT EXISTS (
-    SELECT 1
-    FROM pg_policies
-    WHERE schemaname = 'storage'
-      AND tablename = 'objects'
-      AND policyname = 'Organizers upload posters for their own events'
-  ) THEN
-    CREATE POLICY "Organizers upload posters for their own events"
-    ON storage.objects
-    FOR INSERT
-    TO authenticated
-    WITH CHECK (
-      bucket_id = 'images'
-      AND (storage.foldername(name))[1] = 'events'
-      AND (storage.foldername(name))[3] = 'poster'
-      AND EXISTS (
-        SELECT 1
-        FROM public.events
-        WHERE events.id::text = (storage.foldername(name))[2]
-          AND events.organizer_id = auth.uid()
-      )
-    );
-  END IF;
-
-  IF NOT EXISTS (
-    SELECT 1
-    FROM pg_policies
-    WHERE schemaname = 'storage'
-      AND tablename = 'objects'
-      AND policyname = 'Organizers delete posters for their own events'
-  ) THEN
-    CREATE POLICY "Organizers delete posters for their own events"
-    ON storage.objects
-    FOR DELETE
-    TO authenticated
-    USING (
-      bucket_id = 'images'
-      AND (storage.foldername(name))[1] = 'events'
-      AND (storage.foldername(name))[3] = 'poster'
-      AND EXISTS (
-        SELECT 1
-        FROM public.events
-        WHERE events.id::text = (storage.foldername(name))[2]
-          AND events.organizer_id = auth.uid()
-      )
-    );
-  END IF;
-END
-$$;
-```
+The SQL setup script creates organizer-scoped upload and delete policies for event posters and contestant photos. Public image downloads use the public bucket URL; Storage still enforces organizer ownership for uploads and deletes.
 
 ## Daraja sandbox
 
@@ -150,7 +53,7 @@ Do not set `DARAJA_ENV=production` until Safaricom has approved production crede
 
 ## Current integration limits
 
-- The deployed database function body, full table constraints, and policies are not present in this repository. The callback uses the existing `fulfil_transaction(p_tx, p_receipt)` contract, but end-to-end idempotence and atomic vote/ticket creation must be verified against the deployed function before release.
+- `supabase/setup.sql` defines the initial schema and atomic, repeat-safe `fulfil_transaction(p_tx, p_receipt)` function. Run it in a new Supabase project before testing purchases.
 - The public registration page uses default guidance and reads each event's configured categories. The deployed category and registration columns must match the schema expected by the app.
-- No Daraja credentials are included. Sandbox requests and callbacks require the operator to configure credentials and a reachable HTTPS callback URL.
+- Daraja credentials are stored only in the ignored local `.env.local`. Sandbox callbacks still require a publicly reachable HTTPS callback URL.
 - There is no Cour Fest seed or event record in this repository. Events are stored in the connected Supabase project; remove any existing Cour Fest record from the organizer Events page if it is still present there. The app intentionally preserves events with ticket, payment, contestant, or category records instead of cascading destructive deletes.
