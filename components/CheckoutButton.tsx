@@ -146,9 +146,9 @@ export default function CheckoutButton(p: Props) {
 
             {step === "waiting" && (
               <div className="py-8 text-center">
-                <p className="text-lg font-medium">M-Pesa request sent</p>
+                <p className="text-lg font-medium">Payment request pending</p>
                 <p className="mt-2 text-sm text-zinc-400">
-                  Approve the KES {total.toLocaleString()} prompt on your phone. Tickets and votes are added after Safaricom confirms payment.
+                  Daraja accepted the KES {total.toLocaleString()} request. Check your phone for a prompt. This sandbox request may not appear on a handset; tickets and votes are added only after Safaricom confirms payment.
                 </p>
               </div>
             )}

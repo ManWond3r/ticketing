@@ -114,6 +114,6 @@ export async function POST(req: Request) {
   return NextResponse.json({
     transactionId: tx.id,
     status: "pending",
-    message: "M-Pesa prompt sent. Approve it on your phone; your order completes after payment confirmation.",
+    message: "Daraja accepted the payment request. The transaction is pending confirmation.",
   });
 }
