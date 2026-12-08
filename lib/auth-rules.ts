@@ -7,3 +7,10 @@ export function workspaceRoleForEmail(
   const admin = adminEmail?.trim().toLowerCase();
   return admin && userEmail?.trim().toLowerCase() === admin ? "admin" : "organizer";
 }
+
+export function canCreateWorkspaceEvent(
+  workspaceRole: WorkspaceRole,
+  profileRole: string | null | undefined
+): boolean {
+  return workspaceRole === "admin" || (workspaceRole === "organizer" && profileRole === "organizer");
+}

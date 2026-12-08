@@ -2,8 +2,16 @@ import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { getWorkspaceContext } from "@/lib/supabase-server";
 import { matchesImageSignature, supportedImageExtension } from "@/lib/contestant-rules";
+import { canCreateWorkspaceEvent } from "@/lib/auth-rules";
 
 const fail = (error: string, status = 400) => NextResponse.json({ error }, { status });
+
+function logDatabaseError(operation: string, error: { code?: string; message?: string }) {
+  console.error(operation, {
+    code: error.code ?? "unknown",
+    message: error.message ?? "Unknown database error",
+  });
+}
 
 // The form sends Nairobi time (UTC+3) without a timezone, so add it here
 function toIso(v: FormDataEntryValue | null): string | null {
@@ -133,12 +141,38 @@ export async function POST(req: Request) {
       return fail("Event not found", 404);
     }
   } else {
+    if (context.role === "organizer") {
+      const { data: profile, error: profileError } = await context.supabase
+        .from("profiles")
+        .select("role")
+        .eq("id", context.user.id)
+        .maybeSingle();
+
+      if (profileError) {
+        logDatabaseError("Could not verify organizer role before event creation", profileError);
+        return fail("Could not verify organizer access. Please try again.", 500);
+      }
+      if (!canCreateWorkspaceEvent(context.role, profile?.role)) {
+        return fail("An approved organizer account is required to create events.", 403);
+      }
+    }
+
     const { data: createdEvent, error } = await client
       .from("events")
       .insert({ ...fields, ...(posterData ? { status: "draft" } : {}), organizer_id: context.user.id })
       .select("id")
       .single();
-    if (error || !createdEvent) return fail("Could not create event. Try again.", 500);
+    if (error) {
+      logDatabaseError("Could not create event", error);
+      if (error.code === "42501" && context.role === "organizer") {
+        return fail("An approved organizer account is required to create events.", 403);
+      }
+      return fail("Could not create event. Try again.", 500);
+    }
+    if (!createdEvent) {
+      console.error("Event insert returned no event row and no database error");
+      return fail("Could not create event. Try again.", 500);
+    }
 
     if (posterData) {
       // Verify the persisted owner-scoped row before writing to Storage. Keep
