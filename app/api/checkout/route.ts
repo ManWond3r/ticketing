@@ -3,8 +3,42 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 import { normalisePhone, initiatePayment } from "@/lib/payments";
 import { DarajaInitiationError } from "@/lib/daraja";
 import { isVotingOpen } from "@/lib/payment-rules";
+import { hashRecoveryToken } from "@/lib/ticket-recovery-crypto";
+import { isValidRecoveryToken, recoveryExpiryIso } from "@/lib/ticket-recovery-rules";
 
 const fail = (error: string, status = 400) => NextResponse.json({ error }, { status });
+const noStoreJson = (body: Record<string, unknown>, status = 200) =>
+  NextResponse.json(body, { status, headers: { "Cache-Control": "no-store, private" } });
+
+async function existingTicketCheckout(tokenHash: string, recoveryCode: string) {
+  const { data: credential, error: credentialError } = await supabaseAdmin
+    .from("ticket_recovery_credentials")
+    .select("transaction_id, expires_at, revoked_at")
+    .eq("token_hash", tokenHash)
+    .maybeSingle();
+  if (credentialError) return { response: fail("Could not resume this checkout. Try again.", 500) };
+  if (!credential) return { response: null };
+
+  if (credential.revoked_at || (credential.expires_at && new Date(credential.expires_at).getTime() <= Date.now())) {
+    return { response: fail("This recovery code is no longer active. Start a new purchase.", 410) };
+  }
+
+  const { data: transaction, error: transactionError } = await supabaseAdmin
+    .from("transactions")
+    .select("id, status")
+    .eq("id", credential.transaction_id)
+    .maybeSingle();
+  if (transactionError || !transaction) return { response: fail("Could not resume this checkout. Try again.", 500) };
+
+  return {
+    response: noStoreJson({
+      transactionId: transaction.id,
+      status: transaction.status,
+      recoveryCode,
+      message: "Continue checking this purchase; no second M-Pesa prompt was created.",
+    }),
+  };
+}
 
 export async function POST(req: Request) {
   const body = await req.json().catch(() => null);
@@ -13,12 +47,30 @@ export async function POST(req: Request) {
   const { eventId, type, contestantId } = body;
   const quantity = Number(body.quantity);
   const phone = normalisePhone(String(body.phone ?? ""));
+  const recoveryCode = body.recoveryCode;
 
   if (!phone) return fail("Enter a valid Safaricom number, e.g. 0712345678");
   if (type !== "ticket" && type !== "vote") return fail("Invalid request");
+  if (type === "ticket" && !isValidRecoveryToken(recoveryCode)) return fail("Could not create a secure ticket recovery code", 400);
   const max = type === "ticket" ? 10 : 100;
   if (!Number.isInteger(quantity) || quantity < 1 || quantity > max) {
     return fail(`Quantity must be between 1 and ${max}`);
+  }
+
+  const tokenHash = type === "ticket" ? hashRecoveryToken(recoveryCode) : null;
+  if (tokenHash) {
+    const existing = await existingTicketCheckout(tokenHash, recoveryCode);
+    if (existing.response) return existing.response;
+  }
+
+  let recoveryExpiresAt: string | null = null;
+  if (type === "ticket") {
+    try {
+      recoveryExpiresAt = recoveryExpiryIso(process.env.TICKET_RECOVERY_TOKEN_TTL_DAYS);
+    } catch (error) {
+      console.error("Invalid ticket recovery expiry configuration", error instanceof Error ? error.message : "unknown error");
+      return fail("Ticket checkout is temporarily unavailable. Please contact the organizer.", 500);
+    }
   }
 
   // Load the event and work out the price ON THE SERVER, never trusting the browser
@@ -61,7 +113,13 @@ export async function POST(req: Request) {
     .eq("phone", phone)
     .eq("status", "pending");
   if (pendingError) return fail("Could not check for another pending payment. Try again.", 500);
-  if (count) return fail("You already have a payment in progress for this event. Check your phone or wait for its status to update.", 429);
+  if (count) {
+    if (tokenHash) {
+      const existing = await existingTicketCheckout(tokenHash, recoveryCode);
+      if (existing.response) return existing.response;
+    }
+    return fail("You already have a payment in progress for this event. Check your phone or wait for its status to update.", 429);
+  }
 
   const { data: tx, error } = await supabaseAdmin
     .from("transactions")
@@ -75,7 +133,42 @@ export async function POST(req: Request) {
     })
     .select("id")
     .single();
-  if (error || !tx) return fail("Could not start payment", 500);
+  if (error || !tx) {
+    if (error?.code === "23505") {
+      if (tokenHash) {
+        const existing = await existingTicketCheckout(tokenHash, recoveryCode);
+        if (existing.response) return existing.response;
+      }
+      return fail("You already have a payment in progress for this event. Check its status before trying again.", 429);
+    }
+    return fail("Could not start payment", 500);
+  }
+
+  if (tokenHash) {
+    const { error: credentialError } = await supabaseAdmin.from("ticket_recovery_credentials").insert({
+      transaction_id: tx.id,
+      token_hash: tokenHash,
+      expires_at: recoveryExpiresAt,
+    });
+    if (credentialError) {
+      const { error: statusError } = await supabaseAdmin
+        .from("transactions")
+        .update({ status: "failed" })
+        .eq("id", tx.id)
+        .eq("status", "pending");
+      if (statusError) console.error("Could not close ticket transaction after recovery setup failure", tx.id);
+
+      if (credentialError.code === "23505") {
+        const existing = await existingTicketCheckout(tokenHash, recoveryCode);
+        if (existing.response) return existing.response;
+      }
+      console.error("Could not store ticket recovery credential", {
+        code: credentialError.code ?? "unknown",
+        message: credentialError.message ?? "Unknown database error",
+      });
+      return fail("Could not prepare secure ticket recovery. No payment prompt was sent.", 500);
+    }
+  }
 
   let providerRef: string;
   try {
@@ -90,13 +183,27 @@ export async function POST(req: Request) {
         .eq("id", tx.id)
         .eq("status", "pending");
       if (statusError) console.error("Could not mark failed Daraja initiation", tx.id);
-      return fail("Could not start the M-Pesa prompt. Please try again.", 502);
+      if (tokenHash) {
+        const { error: revokeError } = await supabaseAdmin
+          .from("ticket_recovery_credentials")
+          .update({ revoked_at: new Date().toISOString() })
+          .eq("transaction_id", tx.id)
+          .is("revoked_at", null);
+        if (revokeError) console.error("Could not revoke failed checkout recovery credential", tx.id);
+      }
+      return noStoreJson({
+        error: "Could not start the M-Pesa prompt. Please try again.",
+        transactionId: tx.id,
+        status: "failed",
+      }, 502);
     }
     console.error("Daraja initiation result is uncertain", tx.id);
-    return fail(
-      `We could not confirm whether the M-Pesa prompt was sent. Do not retry. Contact the organizer with reference ${tx.id}.`,
-      503
-    );
+    return noStoreJson({
+      error: `We could not confirm whether the M-Pesa prompt was sent. Do not retry payment. Keep your recovery code and check its status.`,
+      transactionId: tx.id,
+      status: "pending",
+      ...(recoveryCode ? { recoveryCode } : {}),
+    }, 503);
   }
 
   const { data: linked, error: updateError } = await supabaseAdmin
@@ -108,12 +215,18 @@ export async function POST(req: Request) {
     .maybeSingle();
   if (updateError || !linked) {
     console.error("Could not save Daraja checkout reference", tx.id);
-    return fail(`The M-Pesa prompt may have been sent, but this order could not be linked safely. Do not retry; contact the organizer with reference ${tx.id}.`, 503);
+    return noStoreJson({
+      error: "The M-Pesa prompt may have been sent, but its status is uncertain. Do not retry payment. Keep your recovery code and check its status.",
+      transactionId: tx.id,
+      status: "pending",
+      ...(recoveryCode ? { recoveryCode } : {}),
+    }, 503);
   }
 
-  return NextResponse.json({
+  return noStoreJson({
     transactionId: tx.id,
     status: "pending",
     message: "Daraja accepted the payment request. The transaction is pending confirmation.",
+    ...(recoveryCode ? { recoveryCode } : {}),
   });
 }

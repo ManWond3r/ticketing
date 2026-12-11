@@ -3,6 +3,24 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { QRCodeSVG } from "qrcode.react";
+import { createRecoveryToken } from "@/lib/ticket-recovery-client";
+import { AUTO_TICKET_POLL_WINDOW_MS, isCompleteTicketBundle, ticketPollDelayMs } from "@/lib/ticket-recovery-rules";
+import TicketRecoveryCode from "@/components/TicketRecoveryCode";
+
+function retryAfterMs(value: string | null): number | null {
+  if (!value) return null;
+  const seconds = Number(value);
+  if (Number.isFinite(seconds) && seconds >= 0) return seconds * 1000;
+  const retryAt = Date.parse(value);
+  return Number.isNaN(retryAt) ? null : Math.max(0, retryAt - Date.now());
+}
+
+function retryWaitLabel(milliseconds: number): string {
+  const seconds = Math.ceil(milliseconds / 1000);
+  const minutesPart = Math.floor(seconds / 60);
+  const secondsPart = seconds % 60;
+  return `${minutesPart}:${String(secondsPart).padStart(2, "0")}`;
+}
 
 type Props = {
   eventId: string;
@@ -89,6 +107,66 @@ export default function CheckoutButton(p: Props) {
   const [downloadError, setDownloadError] = useState("");
   const qrContainerRef = useRef<HTMLDivElement>(null);
   const autoDownloadKeyRef = useRef("");
+  const [recoveryCode, setRecoveryCode] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [recoveryRetryMs, setRecoveryRetryMs] = useState<number | null>(null);
+  const mountedRef = useRef(false);
+  const pollingRef = useRef(false);
+  const retryTimeoutRef = useRef<number | null>(null);
+  const retryIntervalRef = useRef<number | null>(null);
+  const pollTimeoutRef = useRef<number | null>(null);
+  const pollResolveRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (retryTimeoutRef.current) clearTimeout(retryTimeoutRef.current);
+      if (retryIntervalRef.current) clearInterval(retryIntervalRef.current);
+      if (pollTimeoutRef.current) clearTimeout(pollTimeoutRef.current);
+      pollResolveRef.current?.();
+    };
+  }, []);
+
+  function clearRetryTimers() {
+    if (retryTimeoutRef.current) clearTimeout(retryTimeoutRef.current);
+    if (retryIntervalRef.current) clearInterval(retryIntervalRef.current);
+    retryTimeoutRef.current = null;
+    retryIntervalRef.current = null;
+  }
+
+  function startRecoveryRetryCountdown(milliseconds: number) {
+    clearRetryTimers();
+    if (!mountedRef.current) return;
+
+    const retryAt = Date.now() + milliseconds;
+    setRecoveryRetryMs(milliseconds);
+    retryIntervalRef.current = window.setInterval(() => {
+      if (!mountedRef.current) return;
+      setRecoveryRetryMs(Math.max(0, retryAt - Date.now()));
+    }, 250);
+    retryTimeoutRef.current = window.setTimeout(() => {
+      retryTimeoutRef.current = null;
+      if (retryIntervalRef.current) clearInterval(retryIntervalRef.current);
+      retryIntervalRef.current = null;
+      if (mountedRef.current) setRecoveryRetryMs(0);
+    }, milliseconds);
+  }
+
+  function waitForPollDelay(milliseconds: number): Promise<boolean> {
+    return new Promise((resolve) => {
+      pollResolveRef.current = () => {
+        pollTimeoutRef.current = null;
+        pollResolveRef.current = null;
+        resolve(false);
+      };
+      pollTimeoutRef.current = window.setTimeout(() => {
+        pollTimeoutRef.current = null;
+        pollResolveRef.current = null;
+        resolve(true);
+      }, milliseconds);
+    });
+  }
 
   const total = p.unitPrice * quantity;
   const max = p.type === "ticket" ? 10 : 100;
@@ -128,68 +206,187 @@ export default function CheckoutButton(p: Props) {
     setDownloadError("");
     setTickets([]);
     setQuantity(1);
-    if (step === "done") setPendingTransactionId(null);
+    if (step === "done") {
+      setPendingTransactionId(null);
+      setRecoveryCode(null);
+    }
+  }
+
+  async function waitForPurchase(transactionId: string, token: string | null) {
+    const deadline = Date.now() + AUTO_TICKET_POLL_WINDOW_MS;
+    let attempt = 0;
+    let hadNetworkError = false;
+
+    while (mountedRef.current && Date.now() < deadline) {
+      try {
+        const statusResponse = await fetch(`/api/checkout/${transactionId}`, {
+          cache: "no-store",
+          signal: AbortSignal.timeout(12_000),
+        });
+        if (!mountedRef.current) return;
+        const status = await statusResponse.json().catch(() => ({}));
+        if (!mountedRef.current) return;
+        if (!statusResponse.ok) throw new Error("Payment status is temporarily unavailable");
+
+        if (status.status === "failed") {
+          setError("Payment failed or was cancelled. No tickets were issued.");
+          setPendingTransactionId(null);
+          setRecoveryCode(null);
+          setTickets([]);
+          setStep("form");
+          return;
+        }
+
+        if (status.status === "completed" && status.type !== p.type) {
+          setError("The payment record does not match this purchase. Contact the organizer.");
+          setStep("form");
+          return;
+        }
+
+        if (status.status === "completed" && p.type === "vote") {
+          setTickets([]);
+          setStep("done");
+          return;
+        }
+
+        if (status.status === "completed" && p.type === "ticket" && token) {
+          const recoveryResponse = await fetch("/api/tickets/recover", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            cache: "no-store",
+            body: JSON.stringify({ recoveryCode: token }),
+            signal: AbortSignal.timeout(12_000),
+          });
+          if (!mountedRef.current) return;
+          const recovered = await recoveryResponse.json().catch(() => ({}));
+          if (!mountedRef.current) return;
+          if (
+            recoveryResponse.ok &&
+            recovered.status === "completed" &&
+            isCompleteTicketBundle("completed", "ticket", quantity, recovered.tickets)
+          ) {
+            setTickets(recovered.tickets);
+            setStep("done");
+            return;
+          }
+          if (recoveryResponse.status === 404) {
+            setError("The ticket recovery code could not be verified. Keep your code and contact the organizer.");
+            setStep("form");
+            return;
+          }
+          if (recoveryResponse.status === 429) {
+            const waitMs = retryAfterMs(recoveryResponse.headers.get("Retry-After")) ?? ticketPollDelayMs(attempt);
+            startRecoveryRetryCountdown(waitMs);
+            setError(`Too many ticket recovery attempts. Please wait ${retryWaitLabel(waitMs)} before checking again. Your payment may still be processing; keep your recovery code.`);
+            setStep("form");
+            return;
+          }
+          if (!recoveryResponse.ok && recoveryResponse.status !== 202) {
+            hadNetworkError = true;
+          }
+        }
+        if (status.status === "completed" && p.type === "ticket" && !token) {
+          setError("This payment completed without its recovery code. Contact the organizer before leaving this page.");
+          setStep("form");
+          return;
+        }
+      } catch {
+        hadNetworkError = true;
+      }
+
+      if (!mountedRef.current) return;
+      const delay = ticketPollDelayMs(attempt++);
+      if (Date.now() + delay >= deadline) break;
+      if (!(await waitForPollDelay(delay)) || !mountedRef.current) return;
+    }
+
+    if (!mountedRef.current) return;
+    setError(
+      hadNetworkError
+        ? "We could not confirm the latest status. Your recovery code is safe; check again shortly."
+        : "Payment is still processing. Keep your recovery code and check again shortly."
+    );
+    setStep("form");
   }
 
   async function pay() {
+    if (busy || pollingRef.current) return;
+    pollingRef.current = true;
+    setBusy(true);
     setError("");
+    setTickets([]);
     setStep("waiting");
     try {
       let transactionId = pendingTransactionId;
+      let token = recoveryCode;
       if (!transactionId) {
+        if (p.type === "ticket") {
+          token = createRecoveryToken();
+          setRecoveryCode(token);
+        }
         const res = await fetch("/api/checkout", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
+          cache: "no-store",
           body: JSON.stringify({
             eventId: p.eventId,
             type: p.type,
             quantity,
             phone,
             contestantId: p.contestantId,
+            ...(token ? { recoveryCode: token } : {}),
           }),
         });
+        if (!mountedRef.current) return;
         const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          setError(data.error ?? "Something went wrong");
+        if (!mountedRef.current) return;
+        if (typeof data.recoveryCode === "string") {
+          token = data.recoveryCode;
+          setRecoveryCode(token);
+        }
+        if (typeof data.transactionId === "string" && data.transactionId) {
+          transactionId = data.transactionId;
+          setPendingTransactionId(transactionId);
+        }
+        if (!res.ok && !transactionId) {
+          setError(data.error ?? "Could not start payment. Please try again.");
+          setRecoveryCode(null);
           setStep("form");
           return;
         }
-        transactionId = data.transactionId;
-        if (typeof transactionId !== "string" || !transactionId) {
-          setError("The payment request did not return an order reference. Contact the organizer.");
+        if (!transactionId) {
+          setError(data.error ?? "The payment request did not return an order reference.");
           setStep("form");
           return;
         }
-        setPendingTransactionId(transactionId);
+        if (data.status === "failed") {
+          setError("The previous payment attempt failed. Start a new checkout to try again.");
+          setPendingTransactionId(null);
+          setRecoveryCode(null);
+          setStep("form");
+          return;
+        }
+        if (!res.ok && !token && p.type === "ticket") {
+          setError(data.error ?? "Payment status is uncertain. Contact the organizer before retrying.");
+          setStep("form");
+          return;
+        }
       }
 
-      // Check every 2 seconds, for up to 1 minute, whether the payment went through
-      for (let i = 0; i < 30; i++) {
-        await new Promise((r) => setTimeout(r, 2000));
-        const statusResponse = await fetch(`/api/checkout/${transactionId}`, { cache: "no-store" });
-        const s = await statusResponse.json();
-        if (!statusResponse.ok) throw new Error(s.error ?? "Could not check payment status");
-        if (s.status === "completed") {
-          setTickets(s.tickets ?? []);
-          setStep("done");
-          return;
-        }
-        if (s.status === "failed") {
-          setError(
-            "We couldn't confirm this payment. Check your M-Pesa messages. If you may have been charged, contact the event organizer before trying again."
-          );
-          setPendingTransactionId(null);
-          setStep("form");
-          return;
-        }
+      if (!transactionId) {
+        setError("Could not find this payment. Please contact the organizer.");
+        setStep("form");
+        return;
       }
-      setError(
-        "We're still waiting for confirmation. Check your M-Pesa messages; if you approved the request, please give it a little more time."
-      );
-      setStep("form");
+      await waitForPurchase(transactionId, token);
     } catch {
-      setError("Network error. Please try again.");
-      setStep("form");
+      if (mountedRef.current) {
+        setError("Network error. Your recovery code remains available; check payment status before retrying.");
+        setStep("form");
+      }
+    } finally {
+      pollingRef.current = false;
+      if (mountedRef.current) setBusy(false);
     }
   }
 
@@ -213,7 +410,7 @@ export default function CheckoutButton(p: Props) {
                 </label>
                 <div className="mt-1 flex items-center gap-3">
                   <button disabled={!!pendingTransactionId} className="h-10 w-10 rounded-lg bg-zinc-800 disabled:opacity-40"
-                    onClick={() => setQuantity(Math.max(1, quantity - 1))}>−</button>
+                    onClick={() => setQuantity(Math.max(1, quantity - 1))}>-</button>
                   <span className="w-8 text-center text-lg">{quantity}</span>
                   <button disabled={!!pendingTransactionId} className="h-10 w-10 rounded-lg bg-zinc-800 disabled:opacity-40"
                     onClick={() => setQuantity(Math.min(max, quantity + 1))}>+</button>
@@ -235,8 +432,8 @@ export default function CheckoutButton(p: Props) {
                   <button onClick={close} className="flex-1 rounded-lg border border-zinc-700 py-2">
                     Cancel
                   </button>
-                  <button onClick={pay} className="flex-1 rounded-lg bg-[#d8b66a] py-2 font-semibold text-zinc-950">
-                    {pendingTransactionId ? "Check payment status" : `Pay KES ${total.toLocaleString()}`}
+                  <button onClick={pay} disabled={busy || (recoveryRetryMs !== null && recoveryRetryMs > 0)} className="min-h-11 flex-1 rounded-lg bg-[#d8b66a] py-2 font-semibold text-zinc-950 disabled:opacity-60">
+                    {busy ? "Checking..." : recoveryRetryMs !== null && recoveryRetryMs > 0 ? `Check again in ${retryWaitLabel(recoveryRetryMs)}` : pendingTransactionId ? "Check payment status" : `Pay KES ${total.toLocaleString()}`}
                   </button>
                 </div>
               </>
@@ -257,7 +454,7 @@ export default function CheckoutButton(p: Props) {
 
             {step === "done" && (
               <div className="text-center">
-                <p className="text-xl font-semibold">Payment confirmed ✓</p>
+                <p className="text-xl font-semibold">Payment confirmed</p>
                 {p.type === "vote" ? (
                   <p className="mt-2 text-zinc-400">
                     Your {quantity} vote{quantity > 1 ? "s" : ""} for {p.contestantName} counted.
@@ -284,11 +481,13 @@ export default function CheckoutButton(p: Props) {
                     {downloadError && <p className="text-sm text-amber-300">{downloadError}</p>}
                   </div>
                 )}
+                {recoveryCode && <TicketRecoveryCode code={recoveryCode} />}
                 <button onClick={close} className="mt-6 w-full rounded-lg bg-[#d8b66a] py-2 font-semibold text-zinc-950">
                   Done
                 </button>
               </div>
             )}
+            {step !== "done" && recoveryCode && <TicketRecoveryCode code={recoveryCode} />}
           </div>
         </div>
       )}

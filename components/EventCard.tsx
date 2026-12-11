@@ -17,9 +17,9 @@ export default function EventCard({ e }: { e: EventCardData }) {
 
   return (
     <article className="overflow-hidden rounded-2xl bg-zinc-900">
-      <div className="h-48 w-full bg-zinc-800">
+      <div className={`${e.image_url ? "aspect-[3/4]" : "h-48"} w-full overflow-hidden bg-zinc-950`}>
         {e.image_url && (
-          <img src={e.image_url} alt={e.title} className="h-full w-full object-cover" />
+          <img src={e.image_url} alt={e.title} className="h-full w-full object-contain" />
         )}
       </div>
       <div className="space-y-2 p-4">

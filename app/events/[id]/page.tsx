@@ -33,9 +33,9 @@ async function EventDetails({ params }: { params: Promise<{ id: string }> }) {
 
   return (
     <>
-      <div className="h-64 w-full overflow-hidden rounded-2xl bg-zinc-800">
+      <div className="flex min-h-64 max-h-[70vh] w-full justify-center overflow-hidden rounded-2xl bg-zinc-950">
         {event.image_url && (
-          <img src={event.image_url} alt={event.title} className="h-full w-full object-cover" />
+          <img src={event.image_url} alt={event.title} className="h-auto max-h-[70vh] w-auto max-w-full object-contain" />
         )}
       </div>
 

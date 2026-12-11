@@ -49,6 +49,16 @@ The SQL setup script creates organizer-scoped upload and delete policies for eve
 
 The server gets an OAuth token, submits an STK Push request using the configured PayBill/Till transaction type, records the returned `CheckoutRequestID` in the existing `transactions.provider_ref`, and waits for the callback. A successful callback is checked against the transaction amount, phone, and stored checkout reference; checkout status is queried with Daraja before calling `fulfil_transaction`. STK Push acceptance alone is not a payment success. Daraja rejection details are logged server-side to help diagnose shortcode, transaction type, callback URL, or credential configuration.
 
+## Ticket recovery
+
+Ticket checkout creates a 256-bit recovery code in the browser using Web Crypto. The server stores only its SHA-256 hash in `ticket_recovery_credentials`; the raw code is returned only to the checkout that supplied it, shown for copying/saving, and is never stored in local or session storage. Customers can use the code on `/my-tickets`. The payment status endpoint returns status only; ticket codes are returned only after a valid recovery code is checked and the completed transaction has exactly its purchased quantity of distinct, non-empty ticket codes.
+
+`TICKET_RECOVERY_TOKEN_TTL_DAYS` controls recovery-code expiry. The default is `0` (no expiry); set a positive whole number to expire codes that many days after checkout. Expiring/revoking a recovery code does not invalidate existing ticket records or change ticket redemption. The recovery credential and rate-limit tables have RLS enabled, no `anon` or `authenticated` policies, and explicit access only for `service_role` server code.
+
+Recovery is rate-limited persistently by both source IP (60 attempts) and source-plus-code (30 attempts) per 15-minute window. Client IP is read from `x-forwarded-for` only when the Vercel runtime sets its system `VERCEL=1` flag; Vercel documents this header as overwritten at its edge to prevent spoofing ([request headers](https://vercel.com/docs/headers/request-headers), [system environment variables](https://vercel.com/docs/environment-variables/system-environment-variables)). Outside Vercel, requests share a conservative unknown-source bucket rather than trusting caller-provided IP headers. Rate-limit scope values are HMACed with the server-only Supabase service-role key; raw IPs and recovery codes are not stored in the rate-limit table.
+
+Apply `supabase/migrations/20261209000100_ticket_recovery.sql` manually before enabling ticket checkout with recovery codes. This repository does not execute the migration. Existing tickets are preserved, but purchases created before recovery credentials existed cannot be recovered through `/my-tickets`; customers who did not save their QR codes need organizer assistance. The configured expiry default is non-expiring, so no scheduled token cleanup is required. Old rate-limit identity rows are pruned opportunistically by the database function.
+
 Do not set `DARAJA_ENV=production` until Safaricom has approved production credentials and the production shortcode/passkey and HTTPS callback have been configured and tested. Production credentials are not included in this repository.
 
 ## Current integration limits
