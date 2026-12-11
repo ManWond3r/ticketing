@@ -22,10 +22,10 @@ async function OrganizerDashboardContent() {
         </div>
         <Link href="/admin/events/new" className="rounded-lg bg-[#d8b66a] px-4 py-2 font-semibold text-zinc-950">Create event</Link>
       </div>
-      <nav aria-label="Organizer tools" className="mt-6 flex flex-wrap gap-4 text-sm text-zinc-300">
-        <Link href="/admin/events" className="hover:text-white">Events</Link>
-        <Link href="/admin/contestants" className="hover:text-white">Contestants</Link>
-        <Link href="/admin/payments" className="hover:text-white">Payments</Link>
+      <nav aria-label="Organizer tools" className="mt-6 grid gap-3 sm:grid-cols-3">
+        <Link href="/admin/events" className="rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3 font-medium hover:border-[#d8b66a]/50">Manage events</Link>
+        <Link href="/admin/contestants" className="rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3 font-medium hover:border-[#d8b66a]/50">Contestants and categories</Link>
+        <Link href="/admin/payments" className="rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3 font-medium hover:border-[#d8b66a]/50">Payment activity</Link>
       </nav>
       {error ? (
         <p role="alert" className="mt-6 text-red-300">Your events could not be loaded. Please try again.</p>

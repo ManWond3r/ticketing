@@ -11,7 +11,7 @@ async function loadDarajaModule() {
   const rulesUrl = `data:text/javascript;base64,${Buffer.from(rulesJs).toString("base64")}`;
   const source = await readFile(new URL("../lib/daraja.ts", import.meta.url), "utf8");
   const testableSource = source
-    .replace('import "server-only";\n', "")
+    .replace(/^import "server-only";\r?\n/m, "")
     .replace('from "@/lib/contestant-rules"', `from "${rulesUrl}"`);
   const javascript = ts.transpileModule(testableSource, {
     compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 },
@@ -29,6 +29,7 @@ function setSandboxEnvironment() {
       "DARAJA_CONSUMER_SECRET",
       "DARAJA_SHORTCODE",
       "DARAJA_PASSKEY",
+      "DARAJA_TRANSACTION_TYPE",
       "DARAJA_CALLBACK_URL",
     ].map((key) => [key, process.env[key]])
   );
@@ -38,6 +39,7 @@ function setSandboxEnvironment() {
     DARAJA_CONSUMER_SECRET: "test-secret",
     DARAJA_SHORTCODE: "174379",
     DARAJA_PASSKEY: "test-passkey",
+    DARAJA_TRANSACTION_TYPE: "CustomerPayBillOnline",
     DARAJA_CALLBACK_URL: "https://crown.example/api/payments/daraja/callback",
   });
   return () => {
@@ -78,11 +80,38 @@ test("Daraja STK Push uses sandbox OAuth and server-derived order details", asyn
     assert.equal(calls[1].init.headers.Authorization, "Bearer sandbox-token");
     const requestBody = JSON.parse(calls[1].init.body);
     assert.equal(requestBody.Amount, 265);
+    assert.equal(requestBody.TransactionType, "CustomerPayBillOnline");
     assert.equal(requestBody.PhoneNumber, "254712345678");
     assert.equal(requestBody.AccountReference, "order1234567");
     assert.equal(requestBody.CallBackURL, "https://crown.example/api/payments/daraja/callback");
     assert.equal(requestBody.TransactionDesc, "CrownHub votes");
     assert.match(requestBody.Timestamp, /^\d{14}$/);
+  } finally {
+    globalThis.fetch = originalFetch;
+    restoreEnvironment();
+  }
+});
+
+test("Daraja STK Push supports Till / Buy Goods shortcodes", async () => {
+  const restoreEnvironment = setSandboxEnvironment();
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  process.env.DARAJA_TRANSACTION_TYPE = "CustomerBuyGoodsOnline";
+  globalThis.fetch = async (url, init = {}) => {
+    calls.push({ url: String(url), init });
+    if (String(url).includes("oauth")) return Response.json({ access_token: "sandbox-token", expires_in: "3599" });
+    return Response.json({ ResponseCode: "0", CheckoutRequestID: "ws_CO_till", MerchantRequestID: "merchant_till" });
+  };
+
+  try {
+    await daraja.initiateDarajaStkPush({
+      transactionId: "order-till-1",
+      phone: "254712345678",
+      amount: 500,
+      type: "ticket",
+    });
+    const requestBody = JSON.parse(calls.at(-1).init.body);
+    assert.equal(requestBody.TransactionType, "CustomerBuyGoodsOnline");
   } finally {
     globalThis.fetch = originalFetch;
     restoreEnvironment();
